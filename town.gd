@@ -188,6 +188,7 @@ func building(x: float,z: float,w: float,d: float,floors: int,style: int):
 					stamp("block",Vector3(x+zz,2.61,z+side*(d/2+0.49)),Vector3(w/11,0.12,1.06),trim if col%2==0 else IVORY,0,0.24*side)
 
 func roads():
+	root.set_meta("sound_material","stone")
 	# Four north/south streets and three east/west streets around six blocks.
 	solid(0,-0.17,0,114,0.30,88,"759361")
 	for sx in [-1,1]:
@@ -341,6 +342,7 @@ func home():
 		b(side*2.24,1.55,3.16,0.08,1.42,0.055,IVORY)
 	b(0,-0.009,4.65,2.45,0.01,3.35,"d4c6ac")
 	door.position = Vector3(0,1.24,3.01)
+	door.set_meta("sound_material","metal")
 	door.sync_to_physics = false
 	add_child(door)
 	var shape := BoxShape3D.new()

@@ -217,8 +217,8 @@ func workshop():
 		shape.size = Vector3(spec[3],spec[4],spec[5])
 		f.collider(drawer,shape,p)
 		f.box(drawer,p,shape.size,t.GOLD if spec[2]>0.61 else "bd583d")
-	f.toy(Vector3(1.75,0.55,24.03),0.215,t.GOLD,"ball")
-	f.toy(Vector3(2.43,0.54,24.06),0.21,"346dbc","box")
+	f.toy(Vector3(1.75,0.522,24.03),0.215,t.GOLD,"ball")
+	f.toy(Vector3(2.43,0.5195,24.06),0.21,"346dbc","box")
 	for i in 4:
 		f.toy(Vector3(0.7 if i<2 else 3.3,1.227 if i%2 else 1.192,23.50+(i%2)*0.41),0.18,[t.RED,t.IVORY,t.GOLD,t.INK][i],"cylinder" if i%2 else "box")
 

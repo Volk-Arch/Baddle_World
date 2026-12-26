@@ -13,3 +13,4 @@ __pycache__/
 
 # Optional workshop frames. The home screen uses the sequence in media/ itself.
 /media/service/
+/media/mentor/

@@ -55,6 +55,8 @@ func solid(p: Vector3, size: Vector3, paint: String):
 
 func toy(p: Vector3, size: float, paint: String, kind: String):
 	var body := RigidBody3D.new()
+	body.set_meta("sound_material", {"ball":"rubber", "cylinder":"metal"}.get(kind,"wood"))
+	body.set_meta("toy_kind",kind)
 	body.position = p
 	body.mass = 0.18
 	body.continuous_cd = true

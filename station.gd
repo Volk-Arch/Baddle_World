@@ -1,7 +1,6 @@
 extends Node3D
 ## A physical push button, lamp, local receiver and silent screen.
 ## No control bits or source labels are sent to the observer inside the room.
-const IMPULSE_SAMPLES := 900
 var button: StaticBody3D
 var lamp := OmniLight3D.new()
 var display := StandardMaterial3D.new()
@@ -12,10 +11,6 @@ var cursor := 0
 var on := false
 var pressed := false
 var ticks := 0
-var noise := RandomNumberGenerator.new()
-var previous_contact := false
-var previous_bump := false
-var ringing := []
 var replay_button := StaticBody3D.new()
 var replay_lamp: MeshInstance3D
 var replay_down := false
@@ -79,7 +74,6 @@ func build(f):
 	var audio := AudioStreamWAV.load_from_file(path)
 	if audio and audio.format == AudioStreamWAV.FORMAT_16_BITS and not audio.stereo and audio.mix_rate == 22050:
 		program = audio.data
-	noise.seed = 842
 	power(false)
 
 func power(active: bool):
@@ -89,12 +83,6 @@ func power(active: bool):
 	cursor = 0
 
 func advance(robot):
-	var touch: bool = robot.tick_contact > 0.0
-	var bump: bool = robot.tick_bump > 0.0
-	if (touch and not previous_contact) or (bump and not previous_bump):
-		ringing.append(0)
-	previous_contact = touch
-	previous_bump = bump
 	# Debounce by release. Sliding along the side of the cabinet does not operate the switch.
 	var gap: Vector3 = robot.hand.position - button.position
 	var down: bool = gap.z > 0 and gap.z < 0.148 and absf(gap.x) < 0.09 and absf(gap.y) < 0.09 and (pressed or robot.touched == button)
@@ -121,33 +109,11 @@ func advance(robot):
 		display.albedo_color = Color.WHITE
 	ticks += 1
 
-func impact_state() -> Dictionary:
-	# Only the unfinished pulses survive the block. JSON numbers lose RNG bits.
-	return {"ages":ringing.duplicate(),"noise":str(noise.state),"touch":previous_contact,"bump":previous_bump}
-
-func restore_impact(saved: Dictionary, legacy_contact: bool):
-	previous_contact = saved.get("touch",legacy_contact)
-	previous_bump = saved.get("bump",legacy_contact)
-	ringing = saved.get("ages",[]).duplicate()
-	if saved.has("noise"):
-		noise.state = int(saved.noise)
-
 func mix(pcm: PackedByteArray,listener: Vector3):
-	var audible := on and not program.is_empty()
-	if not audible and ringing.is_empty():
+	if not on or program.is_empty():
 		return
 	var gain := 1.0 / (1.0 + listener.distance_squared_to(button.position))
 	for i in range(0,pcm.size(),2):
-		var value := float(pcm.decode_s16(i))
-		if audible:
-			value += gain * program.decode_s16(cursor)
-			cursor = (cursor + 2) % program.size()
-		for j in range(ringing.size()-1,-1,-1):
-			var age := int(ringing[j])
-			value += noise.randf_range(-7000.0,7000.0) * exp(-float(age)/170.0)
-			if age + 1 >= IMPULSE_SAMPLES:
-				ringing.remove_at(j)
-			else:
-				ringing[j] = age + 1
+		var value := pcm.decode_s16(i) + gain * program.decode_s16(cursor)
+		cursor = (cursor + 2) % program.size()
 		pcm.encode_s16(i,clampi(roundi(value), -32768, 32767))
-

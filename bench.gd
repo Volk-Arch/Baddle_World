@@ -34,6 +34,7 @@ func tag(part, number: int):
 
 func cartridge(k: int,p: Vector3):
 	var part := RigidBody3D.new()
+	part.set_meta("sound_material","metal")
 	part.mass = 0.13
 	part.lock_rotation = true
 	part.continuous_cd = true

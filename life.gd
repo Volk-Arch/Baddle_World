@@ -12,6 +12,9 @@ var bench := preload("res://bench.gd").new()
 var computer := preload("res://computer.gd").new()
 var robot
 var radio
+var acoustics := preload("res://acoustics.gd").new()
+var mentor := preload("res://mentor.gd").new()
+var lesson := preload("res://lesson.gd").new()
 var bodies: Array[RigidBody3D] = []
 var ticks := 0
 var audio_block := PackedByteArray()
@@ -43,6 +46,13 @@ func build(f,body,receiver):
 		if child is RigidBody3D:
 			bodies.append(child)
 	bodies.append_array(bench.parts)
+	acoustics.build(bodies,[town.door,campus.drawer])
+	add_child(mentor)
+	mentor.build(f,robot,bodies)
+	mentor.footfall.connect(acoustics.footfall)
+	mentor.tap.connect(acoustics.tap)
+	add_child(lesson)
+	lesson.build(mentor,robot,bodies)
 	update_cameras()
 	town.animate(robot.base.position,0,0)
 
@@ -54,7 +64,10 @@ func place_robot(p: Vector3,angle: float,tilt: float):
 
 func start(at: String):
 	spawn = at
+	var level := ["objects","show","lesson","reading","walk"].find(at)+1
 	match at:
+		"objects","show","reading": place_robot(Vector3(0,0,1.64),0,-0.17)
+		"lesson","walk": place_robot(Vector3(-1.16,0,2.54),-.085,-.11)
 		"street": place_robot(Vector3(-4,0,6.21),-PI/2,-0.072)
 		"library": place_robot(Vector3(-23,0,1.44),0,-0.11)
 		"terminal":
@@ -78,6 +91,9 @@ func start(at: String):
 			place_robot(Vector3(-4.9,0,5.93),-PI/2,-0.05)
 		"home": pass
 		_: push_error("Unknown site")
+	mentor.beckon = at!="walk"
+	mentor.start(level>0,1 if at=="reading" else mini(level,3))
+	lesson.start(at=="reading")
 	update_cameras()
 
 func advance(m: Dictionary,dt: float):
@@ -92,6 +108,9 @@ func advance(m: Dictionary,dt: float):
 	bench.advance()
 	computer.advance(robot)
 	radio.advance(robot)
+	mentor.advance(dt)
+	lesson.advance()
+	acoustics.advance(robot,car,dt)
 	route += absf(robot.speed)*dt
 	if robot.tick_bump>0.05 and not was_hit:
 		impacts += 1
@@ -135,6 +154,10 @@ func update_cameras():
 		cam_at = Vector3(2.68,2.43,2.48)
 		cam_aim = Vector3(0,0.88,0)
 		map_at = Vector3(0,3.42,0.3)
+		if mentor.enabled:
+			cam_at = Vector3(2.79,2.67,2.83)
+			cam_aim = Vector3(-.52,.91,.61)
+			map_at = Vector3(-.48,4.54,.57)
 	elif zone=="terminal":
 		cam_at = Vector3(-21.57,2.12,1.36)
 		cam_aim = Vector3(-20.25,1.1,-0.58)
@@ -156,7 +179,10 @@ func camera(cam: Camera3D,top: bool):
 	cam.cull_mask = 1
 	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 	cam.position = map_at if top else cam_at
-	if zone=="terminal" and top:
+	if zone=="home" and mentor.enabled:
+		cam.fov = 73. if top else 59.
+		cam.look_at(Vector3(-.48,.68,.52) if top else cam_aim)
+	elif zone=="terminal" and top:
 		computer.front(cam)
 	elif zone=="bench" and top:
 		cam.set_orthogonal(1.2,0.03,100)
@@ -180,10 +206,12 @@ func mix_tick():
 	pcm.resize(count*2)
 	pcm.fill(0)
 	var listener: Vector3 = robot.head.global_position
+	acoustics.mix(pcm,listener)
 	radio.mix(pcm,listener)
 	campus.mix(pcm,listener)
 	computer.mix(pcm,listener)
 	car.mix(pcm)
+	lesson.mix(pcm,listener)
 	audio_block.append_array(pcm)
 
 func sound() -> PackedByteArray:
@@ -205,8 +233,8 @@ func snapshot() -> Dictionary:
 		"grip":robot.closure,"held":bodies.find(robot.grasp),"offset":vec(robot.offset),
 		"props":props,"in_car":car.driving,"car":vec(car.position),"car_yaw":car.rotation.y,
 		"speed":car.speed,"steer":car.wheel_angle,"distance":car.distance,"exit_time":car.exit_time,
-		"phase":car.engine_phase,"was_hit":was_hit,"contact":radio.previous_contact or radio.previous_bump,
-		"impact_sound":radio.impact_state(),
+		"phase":car.engine_phase,"was_hit":was_hit,"contact":acoustics.touch or acoustics.bump,
+		"impact_sound":acoustics.snapshot(),"mentor":mentor.snapshot(),"lesson":lesson.snapshot(),
 		"door":town.open,"drawer":campus.drawer_out,"drawer_target":campus.drawer_target,
 		"lamp":campus.lit,"radio":radio.on,"audio":radio.cursor,"monitor":radio.ticks,
 		"review":radio.playing.size(),"playhead":radio.playhead,
@@ -243,7 +271,9 @@ func restore(s: Dictionary) -> bool:
 	car.speed = s.speed
 	car.engine_phase = s.phase
 	was_hit = s.was_hit
-	radio.restore_impact(s.get("impact_sound",{}),s.contact)
+	acoustics.restore(s.get("impact_sound",{}),s.get("contact",false))
+	mentor.restore(s.get("mentor",{}))
+	lesson.restore(s.get("lesson",{}),spawn=="reading")
 	car.wheel_angle = s.steer
 	car.exit_time = s.exit_time
 	robot.target = v(s.target)

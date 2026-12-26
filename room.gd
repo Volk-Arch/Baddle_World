@@ -119,6 +119,19 @@ func _process(_dt):
 		if manual:
 			manual.update(main_cam)
 		return
+	if capturing and awaiting_frame:
+		# Capture at the render boundary, after the final physics step.
+		# Pausing inside that step would cancel its rigid-body integration.
+		awaiting_frame = false
+		if not continuous:
+			get_tree().paused = true
+		capture()
+	poll_controller()
+	if continuous:
+		# Limit catch-up to the remaining ticks when an exposure is due.
+		Engine.max_physics_steps_per_frame = STEPS - pulse if awaiting_frame else 8
+
+func poll_controller():
 	peer.poll()
 	if peer.get_status() == StreamPeerTCP.STATUS_CONNECTING:
 		return
@@ -148,8 +161,6 @@ func _process(_dt):
 	if sequence == 0:
 		life.campus.network = packet.get("network",false)
 		continuous = packet.get("continuous",false)
-		if continuous:
-			Engine.max_physics_steps_per_frame = 8
 		if packet.has("resume"):
 			if not life.restore(packet.resume):
 				get_tree().quit(3)
@@ -225,6 +236,10 @@ func begin_interval():
 	robot.begin()
 
 func _physics_process(dt):
+	if capturing:
+		# Fixed-FPS runs can bypass max_physics_steps_per_frame.
+		get_tree().paused = true
+		return
 	if not controlled:
 		for i in KEYS.size():
 			motors[Robot.PORTS[i]] = float(Input.is_key_pressed(KEYS[i][1])) - float(Input.is_key_pressed(KEYS[i][0]))
@@ -252,16 +267,12 @@ func _physics_process(dt):
 		pulse = (pulse+1) % STEPS
 		if pulse == 0:
 			audio.append_array(life.sound())
-			if not capturing and awaiting_frame:
+			if awaiting_frame:
 				capturing = true
-				awaiting_frame = false
-				capture()
 			else:
 				executed.clear()
 
 func capture():
-	if not continuous:
-		get_tree().paused = true
 	sequence += 1
 	life.update_cameras()
 	life.camera(cameras[2].get_camera_3d(),false)
@@ -285,6 +296,8 @@ func capture():
 	executed.clear()
 	begin_interval()
 	await RenderingServer.frame_post_draw
+	if continuous:
+		get_tree().paused = false
 	var chunks: Array[PackedByteArray] = []
 	for i in cameras.size():
 		var image := cameras[i].get_texture().get_image()
