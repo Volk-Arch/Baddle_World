@@ -1,0 +1,29 @@
+; Baddle World • City
+config_version=5
+
+[application]
+config/name="Baddle World"
+config/version="1.1"
+run/main_scene="res://room.tscn"
+run/max_fps=60
+config/auto_accept_quit=true
+
+[display]
+window/size/viewport_width=960
+window/size/viewport_height=540
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+window/vsync/vsync_mode=0
+
+[physics]
+common/physics_ticks_per_second=60
+3d/physics_engine="Jolt Physics"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+anti_aliasing/quality/msaa_3d=1
+lights_and_shadows/directional_shadow/size=2048
+
+[debug]
+file_logging/enable_file_logging=false

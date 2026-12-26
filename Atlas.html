@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src 'self' file:;style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>Атлас · Baddle World</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0d1b23;color:#eff2ec;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1140px,95%);margin:34px auto 60px}
+header,nav,footer,.modes{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header{justify-content:space-between;margin:0 0 26px}
+h1{margin:0;font-weight:580;font-size:clamp(24px,3vw,34px);letter-spacing:-1px}
+small{font-size:11px;color:#a5babe;letter-spacing:2px;display:block}
+a,button{font:inherit;color:#cadddd;border-radius:8px;cursor:pointer;border:1px solid transparent;padding:8px 12px;background:#1c333d;text-decoration:none;font-size:14px}
+button:hover,a:hover{border-color:#73cdc1;color:white}
+button[aria-pressed=true]{background:#ffcd84;color:#1a303b}
+a{background:transparent;border-color:#3e6867;color:#96eed8}
+section{display:grid;grid-template-columns:224px 1fr;gap:22px}
+#places{display:grid;align-content:start;gap:5px}
+#places button{text-align:left;width:100%;font-weight:550}
+#places span{opacity:.62;font-variant-numeric:tabular-nums;font-size:12px;margin-right:16px}
+article{min-width:0}
+figure{margin:0;overflow:hidden;border-radius:16px;background:#162c35}
+img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}
+figcaption{padding:16px 21px 20px}
+h2{font-weight:600;font-size:21px;margin:0 auto 0 0}
+p{margin:12px 0 0;color:#bdcdd1;font-size:15px}
+footer{margin-top:30px;border-top:1px solid #2c424c;padding-top:8px}
+code{color:#f6c783}
+@media(max-width:780px){section{display:flex;flex-direction:column}#places{display:flex;gap:6px;overflow-x:auto}#places button{width:auto;white-space:nowrap}#places span{display:none}header{gap:16px}main{margin:16px auto}.modes h2{width:100%}}
+</style>
+<main>
+<header><div><small>ПОЛИГОН &nbsp; / &nbsp; 1.1</small><h1>Baddle World</h1></div>
+<nav><a href="example/Baddle-World.mp4">Фильм · 71 с</a><a href="example/Life.html">Жизнь Baddle</a><a href="example/Service.html">REWIND · Сборка</a><a href="example/Pair.html">Две ветви</a><a href="example/Terminal.html">У экрана</a></nav></header>
+<section>
+<nav id="places" aria-label="Места"></nav>
+<article><figure>
+<img id="photo" alt="Панорама города" src="example/City.jpg">
+<figcaption>
+<div class="modes"><h2 id="name"></h2><nav id="cameras" aria-label="Вид"></nav></div>
+<p id="caption"></p>
+</figcaption>
+</figure></article>
+</section>
+<footer><p>Дополнительные записи</p><a href="example/REWIND.html">У стола</a><a href="example/Drive.html">За рулём</a><a href="example/single/REWIND.html">Только видео с камеры</a><a href="Markers.html">Метки для печати</a></footer>
+</main>
+<script>
+const sites=[
+ ['all','Панорама','Один связный город. Из дома можно выйти через раздвижную дверь, добраться до гаража и выехать на автодром. У каждого района своя пара камер.'],
+ ['home','Дом','Шарики, цилиндр и кубики можно толкать, поднимать и переносить. Кнопка на приёмнике включает свет и речь.'],
+ ['screen','Экран','Под экраном есть кнопка. Касание запускает до восьми последних секунд из левого глаза. Без касания видна учебная запись захвата.'],
+ ['street','Проспект','По обе стороны улицы находятся общественные здания. У западной границы города ходит трамвай.'],
+ ['garage','Гараж','Чтобы сесть за руль, нужно коснуться жёлтой ручки машины и сжать захват. Для выхода нужно остановиться и раскрыть кисть.'],
+ ['car','В машине','Педаль и руль используют те же два привода, что и колёсная база. Шум двигателя зависит от скорости.'],
+ ['track','Автодром','Овальная трасса с открытым выездом в город. В записи «За рулём» видны и ошибки начинающего водителя.'],
+ ['library','Библиотека','Нажатия на клавиши меняют запрос и страницу, которую можно увидеть и услышать. По умолчанию доступны шесть коротких местных текстов.'],
+ ['terminal','Компьютер','Для Baddle запустите Online.cmd. Для себя откройте Computer.cmd. Клавиатура переключает книги, поиск и видео. Кнопка с нотой читает вслух.'],
+ ['bench','Сервисный стол','Откройте «REWIND · Сборка». Выберите деталь на снимке сверху, затем «Как собрать». Положение модулей вычислено по видимым меткам.'],
+ ['school','Школа','На столе предметы разных цветов и форм. Оранжевая кнопка переключает освещение.'],
+ ['lab','Лаборатория','Три кубика разной массы. Показания весов видны на шкале и табло. Кнопка с нулём задаёт тару.'],
+ ['workshop','Мастерская','У верстака выдвижной ящик с предметами. Нажатие на фасад переключает положение ящика.'],
+ ['park','Парк','Вокруг фонтана бегает собака. На поляне можно покатать мячи.'],
+ ['night','Ночью','К вечеру загораются фонари и окна домов. В 23 часа запускается штатная консолидация памяти Baddle.']
+];
+const el=id=>document.getElementById(id);
+let camera=0;
+function button(parent,title,action){
+ const b=document.createElement('button');b.textContent=title;b.onclick=action;el(parent).appendChild(b);return b;
+}
+function select(i){
+ const [key,name,caption]=sites[i];
+ el('name').textContent=name;el('caption').textContent=caption;
+ Array.from(el('places').children).forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+ const labels=i===0 ? ['День','Ночь'] : ['Камера','Сверху','Глаз'];
+ const source=i===0 ? ['City.jpg','Night.jpg'] : ['-view.jpg','-top.jpg','.png'].map(suffix=>'atlas/'+key+suffix);
+ el('cameras').replaceChildren();
+ function show(n){
+  camera=n;el('photo').src='example/'+source[n];el('photo').alt=name+' · '+labels[n];
+  Array.from(el('cameras').children).forEach((b,j)=>b.setAttribute('aria-pressed',String(n===j)));
+ }
+ labels.forEach((label,n)=>button('cameras',label,()=>show(n)));
+ show(Math.min(camera,labels.length-1));
+}
+sites.forEach((s,i)=>{
+ const b=button('places',s[1],()=>select(i));
+ const n=document.createElement('span');n.textContent=String(i).padStart(2,'0');b.prepend(n);
+});
+select(0);
+</script>
+</html>

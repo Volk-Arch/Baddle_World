@@ -1,0 +1,15 @@
+.engine/
+.godot/
+__pycache__/
+*.pyc
+.local/
+
+# Generated recordings and atlas exports. Keep the README cover and Rewind.cmd sample.
+/example/*
+!/example/City.jpg
+!/example/Bench-camera.mp4
+/Baddle-Showcase.zip
+/Baddle-Showcase.part
+
+# Optional workshop frames. The home screen uses the sequence in media/ itself.
+/media/service/
