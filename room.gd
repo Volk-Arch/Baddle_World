@@ -1,5 +1,5 @@
 extends Node3D
-## One command = six physics steps = one synchronous set of observations.
+## Persistent 60 Hz servos. Lockstep pauses at a 10 Hz exposure, live physics never waits for a packet.
 const Furniture = preload("res://furnish.gd")
 const Robot = preload("res://body.gd")
 const STEPS := 6
@@ -18,9 +18,15 @@ var controlled := false
 var visitor := false
 var ticket := ""
 var incoming := ""
-var remaining := 0
 var capturing := false
 var motors := {}
+var stroke: Array = []
+var continuous := false
+var awaiting_frame := false
+var pulse := 0
+var executed: Array = []
+var accumulated := {}
+var audio := PackedByteArray()
 var sequence := 0
 var last_command := 0
 var main_cam := Camera3D.new()
@@ -120,7 +126,7 @@ func _process(_dt):
 		peer.set_no_delay(true)
 		peer.put_data((ticket + "\n").to_utf8_buffer())
 		connected = true
-	if remaining > 0 or capturing:
+	if awaiting_frame or capturing:
 		return
 	var n := peer.get_available_bytes()
 	if n <= 0:
@@ -138,26 +144,71 @@ func _process(_dt):
 		return
 	if sequence == 0:
 		life.campus.network = packet.get("network",false)
+		continuous = packet.get("continuous",false)
+		if continuous:
+			Engine.max_physics_steps_per_frame = 8
 		if packet.has("resume"):
 			if not life.restore(packet.resume):
 				get_tree().quit(3)
 				return
 		else:
 			life.start(packet.get("spawn","home"))
+		if packet.has("intent"):
+			var servo: Dictionary = packet.get("resume",{}).get("servo",{})
+			var initial = servo.get("intent",robot.equilibrium().map(func(x): return clampf(x,-1.,1.)))
+			var velocity = servo.get("speed",motors.values())
+			if not valid_row(initial) or not valid_row(velocity):
+				get_tree().quit(2)
+				return
+			robot.intent = initial
+			robot.motor_speed = velocity
+			begin_interval()
 	if packet.has("answer"):
 		life.campus.web_result(packet.answer)
 	if packet.has("display"):
 		life.computer.receive(packet.display)
-	var cmd = packet.get("motors")
-	if not cmd is Array or cmd.size() != Robot.PORTS.size():
-		get_tree().quit(2)
-		return
-	for i in Robot.PORTS.size():
-		motors[Robot.PORTS[i]] = clampf(cmd[i], -1, 1)
+	if packet.has("intent") and not robot.intent.is_empty():
+		var goal = packet.intent
+		if goal != null:
+			if not valid_row(goal):
+				get_tree().quit(2)
+				return
+			robot.intent = goal
+		stroke = []
+	else:
+		var cmd = packet.get("motors")
+		if continuous or not cmd is Array or cmd.is_empty():
+			get_tree().quit(2)
+			return
+		stroke = cmd if cmd[0] is Array else [cmd]
+		if stroke.size() not in [1,STEPS]:
+			get_tree().quit(2)
+			return
+	for row in stroke:
+		if not valid_row(row):
+			get_tree().quit(2)
+			return
 	last_command = Time.get_ticks_msec()
-	robot.begin()
-	remaining = STEPS
+	awaiting_frame = true
+	if not continuous:
+		robot.begin()
 	get_tree().paused = false
+
+func valid_row(row) -> bool:
+	if not row is Array or row.size() != Robot.PORTS.size():
+		return false
+	for value in row:
+		if typeof(value) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(value) or absf(value) > 1:
+			return false
+	return true
+
+func begin_interval():
+	var pull := []
+	pull.resize(Robot.PORTS.size())
+	pull.fill(0.0)
+	accumulated = {"ticks":0,"pull":pull,"spin":0.,"speed":0.}
+	audio = PackedByteArray()
+	robot.begin()
 
 func _physics_process(dt):
 	if not controlled:
@@ -168,16 +219,31 @@ func _physics_process(dt):
 		life.advance(motors,dt)
 		if manual:
 			manual.listen()
-	elif remaining > 0:
+	elif awaiting_frame or continuous:
+		var row: Array = robot.regulate(dt) if stroke.is_empty() else stroke[pulse % stroke.size()]
+		for i in Robot.PORTS.size():
+			motors[Robot.PORTS[i]] = row[i]
+		executed.append(row)
 		life.advance(motors,dt)
-		remaining -= 1
-		if remaining == 0:
-			capturing = true
-			# Pause after the last physics integration, before another step can run.
-			call_deferred("capture")
+		if stroke.is_empty():
+			accumulated.ticks += 1
+			for i in row.size():
+				accumulated.pull[i] += row[i]
+			accumulated.spin += robot.spin/1.6
+			accumulated.speed += robot.speed
+		pulse = (pulse+1) % STEPS
+		if pulse == 0:
+			audio.append_array(life.sound())
+			if not capturing and awaiting_frame:
+				capturing = true
+				awaiting_frame = false
+				capture()
+			else:
+				executed.clear()
 
 func capture():
-	get_tree().paused = true
+	if not continuous:
+		get_tree().paused = true
 	sequence += 1
 	life.update_cameras()
 	life.camera(cameras[2].get_camera_3d(),false)
@@ -189,6 +255,14 @@ func capture():
 		cameras[i].get_camera_3d().global_transform = robot.head.global_transform.translated_local(shift)
 	for vp in cameras:
 		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var body: Array = robot.senses()
+	var pcm := audio
+	var state: Dictionary = life.snapshot()
+	if stroke.is_empty():
+		state["servo"] = {"intent":robot.intent.duplicate(),"speed":robot.motor_speed.duplicate(),
+			"stroke":executed.duplicate(),"integral":accumulated}
+	executed.clear()
+	begin_interval()
 	await RenderingServer.frame_post_draw
 	var chunks: Array[PackedByteArray] = []
 	for i in cameras.size():
@@ -197,11 +271,11 @@ func capture():
 		if i==0:
 			station.remember(image)
 		chunks.append(image.get_data() if i < 2 else image.save_jpg_to_buffer(0.86))
-	chunks.append(life.sound())
+	chunks.append(pcm)
 	var query: String = life.campus.request
 	if query.is_empty():
 		query = life.computer.consume()
-	var header := [sequence,robot.senses(),chunks[2].size(),chunks[3].size(),chunks[4].size(),life.snapshot(),query]
+	var header := [sequence,body,chunks[2].size(),chunks[3].size(),chunks[4].size(),state,query]
 	life.campus.request = ""
 	if peer.put_data((JSON.stringify(header)+"\n").to_utf8_buffer()) != OK:
 		get_tree().quit()

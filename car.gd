@@ -78,7 +78,7 @@ func seat(robot,inside: bool):
 	for part in [robot.base,robot.hand]:
 		part.collision_layer = 0 if inside else 1
 		part.collision_mask = 0 if inside else 1
-	robot.closure = 0
+	robot.closure = 0.5 if inside else 0.0
 	robot.head.rotation = Vector3(-0.12 if inside else -0.38,0,0)
 	exit_time = 0
 	speed = 0.0
@@ -111,12 +111,14 @@ func step(robot,m: Dictionary,dt: float):
 		if robot.touched == handle and robot.closure>0.38 and robot.grasp==null:
 			seat(robot,true)
 		return
-	exit_time = exit_time+dt if m.grip < -0.75 and absf(speed)<0.25 else 0.0
+	# The release latch senses the actual aperture. The finger motor slows
+	# to zero at an open equilibrium, even while the lever remains released.
+	robot.closure = clampf(robot.closure + m.grip * dt * 3,0,1)
+	exit_time = exit_time+dt if 2.*robot.closure-1. < -0.75 and absf(speed)<0.25 else 0.0
 	if exit_time>=0.6 and can_exit():
 		seat(robot,false)
 		return
 	robot.look(m,dt)
-	robot.closure = clampf(robot.closure + m.grip * dt * 3,0,1)
 	var power: float = m.drive
 	var acc := power * (7.8 if speed*power<0 else 4.8)
 	speed = clampf(move_toward(speed+acc*dt,0,(0.29+0.045*speed*speed)*dt),-4.2,10.2)

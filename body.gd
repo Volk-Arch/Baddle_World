@@ -16,6 +16,14 @@ var speed := 0.0
 var spin := 0.0
 var target := Vector3(0.15,0.89,-0.68)
 const SHOULDER := Vector3(0.22,0.93,-0.08)
+const MIN_HAND := Vector3(-0.62,0.097,-1.19)
+const MAX_HAND := Vector3(0.72,1.48,-0.36)
+# At the lower stop the optical axis grazes the rim of the neck.
+const MIN_TILT := -atan2(1.36 - 1.20, 0.125)
+const RESPONSE_S := 0.2
+const RATES := [0.,0.,1.6/1.4,2.2/(0.65-MIN_TILT),0.82/0.67,0.82/0.6915,0.82/0.415,6.]
+var intent: Array = []
+var motor_speed: Array = []
 
 func build(f):
 	base.position = Vector3(0,0,0.99)
@@ -69,11 +77,38 @@ func begin():
 	contact = 0.0
 	bump = 0.0
 
+func equilibrium() -> Array:
+	var p := base.to_local(hand.position)
+	return [0.,0.,-head.rotation.y/1.4,2.*inverse_lerp(MIN_TILT,0.65,head.rotation.x)-1.,
+		(p.x-0.05)/0.67,(p.y-0.7885)/0.6915,(-p.z-0.775)/0.415,2.*closure-1.]
+
+func regulate(dt: float) -> Array:
+	# A free shaft holds speed. A joint holds an equilibrium angle or extension.
+	# Its restoring force and viscous damping act at each physics tick, including
+	# while no new intention arrives. Both have the same finite torque budget.
+	var q := equilibrium()
+	var omega := 1. / RESPONSE_S
+	for i in PORTS.size():
+		var rate: float = RATES[i]
+		var v: float = motor_speed[i]
+		var acceleration: float = omega * (intent[i]-v)
+		if rate > 0.:
+			acceleration = omega * (omega * (intent[i]-q[i]) / rate - 2. * v)
+		motor_speed[i] = clampf(v + clampf(acceleration,-omega,omega)*dt,-1.,1.)
+	return motor_speed.duplicate()
+
 func look(m: Dictionary,dt: float):
 	head.rotation.y = clampf(head.rotation.y - m.pan * dt * 1.6, -1.4, 1.4)
-	head.rotation.x = clampf(head.rotation.x + m.tilt * dt * 1.1, -1.32, 0.65)
+	head.rotation.x = clampf(head.rotation.x + m.tilt * dt * 1.1, MIN_TILT, 0.65)
+
+func strain() -> Vector3:
+	var local := base.to_local(hand.position)
+	return local - local.clamp(MIN_HAND,MAX_HAND)
 
 func move(m: Dictionary, dt: float):
+	var old_base := base.transform
+	var old_hand := hand.position
+	var stretched := strain().length()
 	spin = m.turn * 1.6
 	base.rotate_y(-spin * dt)
 	var travel: Vector3 = -base.basis.z * m.drive * dt
@@ -86,7 +121,7 @@ func move(m: Dictionary, dt: float):
 			hit.get_collider().apply_central_impulse(-hit.get_normal() * bump * 0.045)
 	look(m,dt)
 	target += Vector3(m.slide, m.lift, -m.reach) * 0.82 * dt
-	target = target.clamp(Vector3(-0.62,0.097,-1.19),Vector3(0.72,1.48,-0.36))
+	target = target.clamp(MIN_HAND,MAX_HAND)
 	closure = clampf(closure + m.grip * dt * 3.0,0,1)
 	var motion := (base.to_global(target)-hand.position).limit_length(2.4*dt)
 	var collision := hand.move_and_collide(motion)
@@ -102,8 +137,21 @@ func move(m: Dictionary, dt: float):
 				hand.add_collision_exception_with(grasp)
 			elif not grasp:
 				other.apply_central_impulse(-collision.get_normal() * pressure * 0.037)
-		# Physical stops limit the actuator as well as the visible hand.
-		target = base.to_local(hand.position)
+	# A blocked end effector loads the chassis too. Project the chassis onto
+	# the joint travel box along the reaction, subject to its own collisions.
+	var load := strain()
+	if load.length() > base.safe_margin:
+		var reaction := base.basis * Vector3(load.x,0,load.z)
+		base.move_and_collide(reaction.limit_length(2.4 * dt))
+		# If both bodies are wedged the attempted displacement is inadmissible.
+		# A legacy save already outside the stops can still release its strain.
+		if strain().length() > maxf(stretched,base.safe_margin):
+			base.transform = old_base
+			hand.position = old_hand
+			spin = 0
+		speed = (base.position - old_base.origin).dot(-base.basis.z) / dt
+		bump = maxf(bump,absf(m.drive-speed))
+	target = base.to_local(hand.position).clamp(MIN_HAND,MAX_HAND)
 	if grasp:
 		var gap := hand.to_global(offset) - grasp.position
 		if closure < 0.22 or gap.length() > 0.20:
