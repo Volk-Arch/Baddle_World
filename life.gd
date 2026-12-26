@@ -48,7 +48,7 @@ func build(f,body,receiver):
 	bodies.append_array(bench.parts)
 	acoustics.build(bodies,[town.door,campus.drawer])
 	add_child(mentor)
-	mentor.build(f,robot,bodies)
+	mentor.build(f,robot,bodies,car)
 	mentor.footfall.connect(acoustics.footfall)
 	mentor.tap.connect(acoustics.tap)
 	add_child(lesson)
@@ -59,8 +59,10 @@ func build(f,body,receiver):
 func place_robot(p: Vector3,angle: float,tilt: float):
 	robot.base.transform = Transform3D(Basis(Vector3.UP,angle),p)
 	robot.head.rotation = Vector3(tilt,0,0)
-	robot.hand.position = robot.base.to_global(robot.target)
-	robot.update_arm()
+	for arm in robot.arms:
+		arm.target = arm.bounded(arm.target)
+		arm.hand.position = robot.base.to_global(arm.target)
+		arm.update_visual()
 
 func start(at: String):
 	spawn = at
@@ -68,10 +70,11 @@ func start(at: String):
 	match at:
 		"objects","show","reading": place_robot(Vector3(0,0,1.64),0,-0.17)
 		"lesson","walk": place_robot(Vector3(-1.16,0,2.54),-.085,-.11)
+		"outing","outing_quiet": place_robot(Vector3(-1.8,0,6.0),-1.92,-.09)
 		"street": place_robot(Vector3(-4,0,6.21),-PI/2,-0.072)
 		"library": place_robot(Vector3(-23,0,1.44),0,-0.11)
 		"terminal":
-			robot.target = Vector3(0.05,0.76,-0.75)
+			robot.right.target = Vector3(0.05,0.76,-0.75)
 			place_robot(Vector3(-20.25,0,0.50),0,0.048)
 		"lab": place_robot(Vector3(-23,0,-24.02),0,-0.28)
 		"screen": place_robot(Vector3(0.12,0,-0.99),0,-0.04)
@@ -79,7 +82,7 @@ func start(at: String):
 		"park": place_robot(Vector3(25,0,16.15),PI,-0.12)
 		"workshop": place_robot(Vector3(2,0,25.76),0,-0.45)
 		"bench":
-			robot.target = Vector3(0.02,1.425,-0.448)
+			robot.right.target = Vector3(0.02,1.425,-0.448)
 			place_robot(Vector3(2,0,24.86),0,-0.215)
 		"garage": place_robot(Vector3(8.88,0,1.04),PI/2,-0.36)
 		"car","track":
@@ -91,10 +94,16 @@ func start(at: String):
 			place_robot(Vector3(-4.9,0,5.93),-PI/2,-0.05)
 		"home": pass
 		_: push_error("Unknown site")
-	mentor.beckon = at!="walk"
-	mentor.start(level>0,1 if at=="reading" else mini(level,3))
-	lesson.start(at=="reading")
+	if is_outing():
+		mentor.start_outing(at=="outing")
+	else:
+		mentor.beckon = at!="walk"
+		mentor.start(level>0,1 if at=="reading" else mini(level,3))
+	lesson.start(at=="reading",is_outing())
 	update_cameras()
+
+func is_outing() -> bool:
+	return spawn in ["outing","outing_quiet"]
 
 func advance(m: Dictionary,dt: float):
 	mix_tick()
@@ -103,7 +112,7 @@ func advance(m: Dictionary,dt: float):
 	car.step(robot,m,dt)
 	var elapsed := ticks/60.0
 	town.animate(robot.base.position,elapsed,dt)
-	car.headlights.visible = car.driving and town.light_level<0.48
+	car.headlights.visible = (car.driving or car.demonstrating) and town.light_level<0.48
 	campus.advance(robot,dt,elapsed,car.driving)
 	bench.advance()
 	computer.advance(robot)
@@ -150,7 +159,12 @@ func update_cameras():
 		zone = "track"
 	if zone not in ["street","track"]:
 		region = zone
-	if zone=="home":
+	if is_outing() and zone=="street" and p.x>=-3.5 and p.x<11.5 and p.z>4. and p.z<11.5:
+		region = "promenade"
+		cam_at = Vector3(-3.93,3.14,3.89)
+		cam_aim = Vector3(2.81,.86,7.37)
+		map_at = Vector3(3.45,11.4,7.9)
+	elif zone=="home":
 		cam_at = Vector3(2.68,2.43,2.48)
 		cam_aim = Vector3(0,0.88,0)
 		map_at = Vector3(0,3.42,0.3)
@@ -179,7 +193,10 @@ func camera(cam: Camera3D,top: bool):
 	cam.cull_mask = 1
 	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 	cam.position = map_at if top else cam_at
-	if zone=="home" and mentor.enabled:
+	if region=="promenade":
+		cam.fov = 51. if top else 49.
+		cam.look_at(Vector3(3.45,.45,7.84) if top else cam_aim)
+	elif zone=="home" and mentor.enabled:
 		cam.fov = 73. if top else 59.
 		cam.look_at(Vector3(-.48,.68,.52) if top else cam_aim)
 	elif zone=="terminal" and top:
@@ -210,7 +227,7 @@ func mix_tick():
 	radio.mix(pcm,listener)
 	campus.mix(pcm,listener)
 	computer.mix(pcm,listener)
-	car.mix(pcm)
+	car.mix(pcm,listener)
 	lesson.mix(pcm,listener)
 	audio_block.append_array(pcm)
 
@@ -227,20 +244,29 @@ func snapshot() -> Dictionary:
 	var props := []
 	for o in bodies:
 		props.append([vec(o.position),vec(o.rotation),vec(o.linear_velocity),vec(o.angular_velocity),o.sleeping])
-	return {"version":1,"ticks":ticks,"spawn":spawn,"region":region,"zone":zone,"hour":town.clock,
+	var state := {"version":1,"arms":robot.arms.size(),"ticks":ticks,"spawn":spawn,"region":region,"zone":zone,"hour":town.clock,
 		"route":route,"hits":impacts,"pose":vec(robot.base.position),"yaw":robot.base.rotation.y,
-		"head":vec(robot.head.rotation),"hand":vec(robot.hand.position),"target":vec(robot.target),
-		"grip":robot.closure,"held":bodies.find(robot.grasp),"offset":vec(robot.offset),
+		"head":vec(robot.head.rotation),
 		"props":props,"in_car":car.driving,"car":vec(car.position),"car_yaw":car.rotation.y,
 		"speed":car.speed,"steer":car.wheel_angle,"distance":car.distance,"exit_time":car.exit_time,
-		"phase":car.engine_phase,"was_hit":was_hit,"contact":acoustics.touch or acoustics.bump,
+		"phase":car.engine_phase,"was_hit":was_hit,"contact":acoustics.touch.has(true) or acoustics.bump,
 		"impact_sound":acoustics.snapshot(),"mentor":mentor.snapshot(),"lesson":lesson.snapshot(),
 		"door":town.open,"drawer":campus.drawer_out,"drawer_target":campus.drawer_target,
 		"lamp":campus.lit,"radio":radio.on,"audio":radio.cursor,"monitor":radio.ticks,
 		"review":radio.playing.size(),"playhead":radio.playhead,
 		"query":campus.query,"page":campus.document,"read":campus.cursor,"web":campus.network_text,
 		"weight":campus.weighed,"tare":campus.tare,"zero":campus.scale_down,
-		"pressed":[radio.pressed,campus.pressed,campus.latched,campus.last_key,computer.last_key]}
+		"pressed":[radio.pressed,campus.pressed,campus.latched,campus.last_key[0],computer.last_key[0],campus.last_key[1],computer.last_key[1]],
+		"replay_down":radio.replay_down}
+
+	for arm in robot.arms:
+		var key: String = arm.prefix
+		state[key+"hand"] = vec(arm.hand.position)
+		state[key+"target"] = vec(arm.target)
+		state[key+"grip"] = arm.closure
+		state[key+"held"] = bodies.find(arm.grasp)
+		state[key+"offset"] = vec(arm.offset)
+	return state
 
 func restore(s: Dictionary) -> bool:
 	if s.get("version")!=1 or s.props.size() not in [bodies.size(),bodies.size()-bench.parts.size()]:
@@ -266,6 +292,8 @@ func restore(s: Dictionary) -> bool:
 	if s.in_car:
 		car.seat(robot,true)
 	else:
+		if car.driving:
+			car.seat(robot,false)
 		place_robot(v(s.pose),s.yaw,0)
 	car.distance = s.distance
 	car.speed = s.speed
@@ -273,18 +301,29 @@ func restore(s: Dictionary) -> bool:
 	was_hit = s.was_hit
 	acoustics.restore(s.get("impact_sound",{}),s.get("contact",false))
 	mentor.restore(s.get("mentor",{}))
-	lesson.restore(s.get("lesson",{}),spawn=="reading")
+	lesson.restore(s.get("lesson",{}),spawn=="reading",is_outing())
 	car.wheel_angle = s.steer
 	car.exit_time = s.exit_time
-	robot.target = v(s.target)
-	robot.hand.position = v(s.hand)
-	robot.closure = s.grip
 	robot.head.rotation = v(s.head)
-	robot.offset = v(s.offset)
-	if int(s.held)>=0:
-		robot.grasp = bodies[int(s.held)]
-		robot.hand.add_collision_exception_with(robot.grasp)
-	robot.update_arm()
+	for arm in robot.arms:
+		arm.release()
+		var key: String = arm.prefix
+		if not s.has(key+"hand"):
+			if s.get("arms",1)==2:
+				return false
+			continue
+		var local: Vector3 = robot.base.to_local(v(s[key+"hand"]))
+		var limited: Vector3 = arm.bounded(local)
+		var moved: bool = arm.articulated and local.distance_to(limited)>.00001
+		arm.target = arm.bounded(v(s[key+"target"]))
+		arm.hand.position = robot.base.to_global(limited) if moved else v(s[key+"hand"])
+		arm.closure = s[key+"grip"]
+		var index := int(s[key+"held"])
+		if index>=0 and not moved and not s.in_car:
+			if index>=bodies.size():
+				return false
+			arm.take(bodies[index],v(s[key+"offset"]))
+		arm.update_visual()
 	campus.drawer_out = s.drawer
 	campus.drawer_target = s.drawer_target
 	campus.drawer.position.z = 23.79+s.drawer
@@ -302,8 +341,11 @@ func restore(s: Dictionary) -> bool:
 	radio.pressed = s.pressed[0]
 	campus.pressed = s.pressed[1]
 	campus.latched = s.pressed[2]
-	campus.last_key = int(s.pressed[3])
-	computer.last_key = int(s.pressed[4]) if s.pressed.size()>4 else -1
+	campus.last_key[0] = int(s.pressed[3])
+	computer.last_key[0] = int(s.pressed[4]) if s.pressed.size()>4 else -1
+	campus.last_key[1] = int(s.pressed[5]) if s.pressed.size()>5 else -1
+	computer.last_key[1] = int(s.pressed[6]) if s.pressed.size()>6 else -1
+	radio.replay_down = s.get("replay_down",false)
 	campus.tare = int(s.tare)
 	campus.scale_down = s.zero
 	town.open = s.door

@@ -14,8 +14,8 @@ var pos := 0
 var pause := 0
 var count := 0
 var previous := ""
-var held := -1
-var touched := false
+var held := [-1,-1]
+var touched := [false,false]
 var approached := false
 var motion := {}
 var spoken := {}
@@ -26,6 +26,11 @@ var title: Label3D
 var pictures := []
 var page := -1
 var reading := false
+var outdoors := false
+var changed_at := 0
+const OUTDOOR_LINES := {"wave":"street_hello","walk":"street_walk","invite":"street_call",
+	"handle":"street_handle","board":"street_board","drive":"street_drive","brake":"street_brake",
+	"parked":"street_stop","exit":"street_exit","offer":"street_offer"}
 var rng := RandomNumberGenerator.new()
 
 func build(person, body, props):
@@ -35,7 +40,9 @@ func build(person, body, props):
 		if prop.has_meta("toy_kind"):
 			toys.append(prop)
 
-func start(with_book: bool):
+func start(with_book: bool, on_street := false):
+	outdoors = on_street
+	changed_at = 0
 	clock = 0
 	key = ""
 	pos = 0
@@ -44,9 +51,9 @@ func start(with_book: bool):
 	last_word = ""
 	next_name = 0
 	previous = ""
-	touched = false
+	touched = [false,false]
 	approached = false
-	held = -1
+	held = [-1,-1]
 	page = -1
 	motion.clear()
 	spoken.clear()
@@ -149,28 +156,30 @@ func _name(body):
 	say(kind if last_word==kind+"2" or (last_word!=kind and rng.randf()<.63) else kind+"2")
 
 func _comment():
-	var idx := toys.find(robot.grasp) if robot.grasp else -1
-	var pressed: bool = robot.tick_contact>0.
 	var close: bool = robot.base.position.distance_to(mentor.adult.position)<.96
 	var event := ""
-	if idx!=held:
-		if idx>=0 and _seen(toys[idx]):
-			event = "take"
-		elif held>=0 and _seen(toys[held]):
-			event = "release"
-	elif pressed and not touched and robot.touched in toys and _seen(robot.touched):
-		event = "touch"
-	elif close and not approached and mentor.action=="invite":
+	for i in robot.arms.size():
+		var arm = robot.arms[i]
+		var idx := toys.find(arm.grasp) if arm.grasp else -1
+		var pressed: bool = arm.tick_contact>0.
+		if idx!=held[i]:
+			if idx>=0 and _seen(toys[idx]):
+				event = "take"
+			elif held[i]>=0 and _seen(toys[held[i]]):
+				event = "release"
+		elif event=="" and pressed and not touched[i] and arm.touched in toys and _seen(arm.touched):
+			event = "touch"
+		held[i] = idx
+		touched[i] = pressed
+	if event=="" and close and not approached and mentor.action=="invite":
 		event = "near"
-	held = idx
 	approached = close
-	touched = pressed
 	# Describe the measured result even if the planned demonstration failed.
 	for i in toys.size():
 		var item: RigidBody3D = toys[i]
 		var velocity := item.linear_velocity
 		var state := ""
-		if i==held:
+		if i in held:
 			state = "up" if velocity.y>.14 else "hold"
 		elif velocity.y<-.48:
 			state = "fall"
@@ -202,6 +211,16 @@ func advance():
 	var action: String = mentor.action
 	var changed := previous!=action
 	previous = action
+	if outdoors:
+		# The adult comments on their own action at its onset. If the previous
+		# phrase is still playing, don't queue a description of a past event.
+		if changed:
+			changed_at = clock
+		if clock-changed_at<25 and OUTDOOR_LINES.has(action) and key.is_empty() and pause==0:
+			if mentor.beckon or action not in ["invite","offer"]:
+				say(OUTDOOR_LINES[action],5)
+			changed_at = -30
+		return
 	if robot.base.position.distance_to(mentor.adult.position)>4.8:
 		return
 	_comment()
@@ -251,15 +270,16 @@ func mix(pcm: PackedByteArray, listener: Vector3):
 func snapshot() -> Dictionary:
 	if not mentor.enabled:
 		return {}
-	return {"clock":clock,"key":key,"pos":pos,"pause":pause,"count":count,"previous":previous,
-		"held":held,"touched":touched,"approached":approached,"motion":motion.duplicate(),"spoken":spoken.duplicate(),
+	return {"clock":clock,"changed_at":changed_at,"key":key,"pos":pos,"pause":pause,"count":count,"previous":previous,
+		"held":held[0],"touched":touched[0],"left_held":held[1],"left_touched":touched[1],"approached":approached,"motion":motion.duplicate(),"spoken":spoken.duplicate(),
 		"last":last_word,"next":next_name,"page":page,"rng":str(rng.state)}
 
-func restore(s: Dictionary, with_book: bool):
-	start(with_book)
+func restore(s: Dictionary, with_book: bool, on_street := false):
+	start(with_book,on_street)
 	if not mentor.enabled or s.is_empty():
 		return
 	clock = int(s.clock)
+	changed_at = int(s.get("changed_at",clock))
 	key = s.key
 	pos = int(s.pos)
 	if not clips.has(key) or pos<0 or pos%2 or pos>=clips[key].size():
@@ -268,8 +288,8 @@ func restore(s: Dictionary, with_book: bool):
 	pause = int(s.pause)
 	count = int(s.count)
 	previous = s.previous
-	held = int(s.held)
-	touched = s.touched
+	held = [int(s.held),int(s.get("left_held",-1))]
+	touched = [s.touched,s.get("left_touched",false)]
 	approached = s.approached
 	motion = s.motion.duplicate()
 	spoken = s.get("spoken",{}).duplicate()

@@ -40,7 +40,7 @@ func start(room):
 	status.position = Vector2(14,14)
 	badge(help)
 	help.position = Vector2(14,468)
-	help.text = "WASD   движение      Стрелки   взгляд      IJKL   кисть      U / O   вылет      F / G   захват\n1   район     2   сверху     3   глаза     4   панорама города   ·   мышь и колесо     H   скрыть"
+	help.text = "WASD   движение      Стрелки   взгляд      IJKL   кисть   U / O   вылет   F / G   захват   Shift   левая\n1   район     2   сверху     3   глаза     4   панорама города   ·   мышь и колесо     H   скрыть"
 	if rig.life.spawn in ["street","night"]:
 		rig.manual_view = 3
 	elif rig.life.car.driving:

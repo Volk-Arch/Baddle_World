@@ -10,7 +10,7 @@ var ball := RigidBody3D.new()
 var block := RigidBody3D.new()
 var base := Node3D.new()
 var car := {"driving":false}
-var robot := {"base":base, "hand":base, "tick_contact":0., "tick_bump":0., "speed":0., "spin":0., "touched":null}
+var robot := {"base":base, "arms":[{"hand":base,"tick_contact":0.,"touched":null}], "tick_bump":0., "speed":0., "spin":0.}
 var first_contact := -1
 var rolled := false
 var scraped := false
@@ -76,7 +76,7 @@ func checks():
 	taps.build([])
 	taps.advance(robot,car,1./60.)
 	verify(power(read(taps,368)) == 0., "idle")
-	robot.tick_contact = .5
+	robot.arms[0].tick_contact = .5
 	taps.advance(robot,car,1./60.)
 	var near := resume(taps)
 	var far_clip := read(resume(taps),900,Vector3(0,8,0))
@@ -89,12 +89,19 @@ func checks():
 	read(taps,532)
 	taps.advance(robot,car,1./60.)
 	verify(power(read(taps,368)) == 0., "held pressure does not retrigger")
-	robot.tick_contact = 0.
+	robot.arms[0].tick_contact = 0.
 	taps.advance(robot,car,1./60.)
-	robot.tick_contact = .9
+	robot.arms.append({"hand":base,"tick_contact":.5,"touched":null})
+	taps.advance(robot,car,1./60.)
+	verify(power(read(taps,900))>0.,"left palm contact")
+	taps = resume(taps)
+	taps.advance(robot,car,1./60.)
+	verify(power(read(taps,900))==0.,"left palm held through restore")
+	robot.arms.pop_back()
+	robot.arms[0].tick_contact = .9
 	taps.advance(robot,car,1./60.)
 	verify(power(read(taps,900)) > power(full), "pressure")
-	robot.tick_contact = 0.
+	robot.arms[0].tick_contact = 0.
 	taps.advance(robot,car,1./60.)
 	taps.strike(base.position,"metal",4000.)
 	verify(read(taps,900) != full and power(read(taps,368)) > 0., "metal resonance")
@@ -108,10 +115,10 @@ func checks():
 	taps.advance(robot,car,1./60.)
 	verify(power(read(taps,367)) == 0., "blocked wheels")
 	taps.restore({},true)
-	robot.tick_contact = .6
+	robot.arms[0].tick_contact = .6
 	taps.advance(robot,car,1./60.)
 	verify(power(read(taps,367)) == 0., "old save holding a contact")
-	robot.tick_contact = 0.
+	robot.arms[0].tick_contact = 0.
 	taps.tap(Vector3.ZERO, "rubber", .04)
 	verify(power(read(taps,900)) > 0., "palm impulse")
 	var slider := AnimatableBody3D.new()

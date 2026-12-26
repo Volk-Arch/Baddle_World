@@ -12,7 +12,7 @@ var water: Array[Node3D] = []
 var keyboard := StaticBody3D.new()
 var screen: Label3D
 var selection: Label3D
-var last_key := -1
+var last_key := [-1,-1]
 var query := ""
 var document := 0
 var books := []
@@ -301,16 +301,16 @@ func laboratory():
 	t.bench(-26.44,-22.84)
 	t.bench(-19.64,-22.84)
 
-func measure(contact,held):
+func measure(robot,down: bool):
 	var grams := 0
 	for obj in f.get_children():
-		if obj is RigidBody3D and not obj.freeze and obj != held:
+		if obj is RigidBody3D and not obj.freeze and not robot.holding(obj):
 			var p: Vector3 = obj.position
 			if absf(p.x+23.0)<0.435 and absf(p.z+25.28)<0.37 and p.y>=0.86 and p.y<1.35 and obj.linear_velocity.length()<0.05:
 				grams += roundi(obj.mass*1000)
-	if contact == scale_button and not scale_down:
+	if down and not scale_down:
 		tare = grams
-	scale_down = contact == scale_button
+	scale_down = down
 	weighed = grams - tare
 	dial.rotation.z = 1.14-clampf(weighed/900.0,0,1)*2.28
 	scale_text.text = "%d г" % weighed
@@ -354,30 +354,39 @@ func build(town,furniture):
 	tram_line()
 
 func advance(robot,dt: float,elapsed: float,driving: bool):
-	var contact: Object = null if driving else robot.touched
-	measure(contact,robot.grasp)
-	tram.position.z = 34.0*cos(elapsed*0.17)
-	var key := -1
-	if contact == keyboard and not books.is_empty():
-		var p: Vector3 = robot.hand.position - DESK
-		key = clampi(roundi(p.x/0.144+4),0,8)+9*clampi(roundi(1.5-p.y/0.128),0,3)
-		if last_key != key:
-			type_key(key)
-	if key>=0 or absf(robot.hand.position.z-DESK.z)>0.17:
-		last_key = key
-	if contact == drawer and not latched:
-		drawer_target = 0.89 if drawer_target<0.1 else 0
-		latched = true
-	if absf(robot.hand.position.z-drawer.position.z)>0.99:
-		latched = false
-	drawer_out = move_toward(drawer_out,drawer_target,dt*0.68)
+	var tare_down := false
+	var push_drawer := false
+	var near_drawer := false
+	var push_switch := false
+	var near_switch := false
+	for i in robot.arms.size():
+		var arm = robot.arms[i]
+		var contact: Object = null if driving else arm.touched
+		var p: Vector3 = arm.hand.position
+		tare_down = tare_down or contact==scale_button
+		push_drawer = push_drawer or contact==drawer
+		push_switch = push_switch or contact==school_switch
+		near_drawer = near_drawer or absf(p.z-drawer.position.z)<=.99
+		near_switch = near_switch or p.distance_to(school_switch.position)<=.38
+		if contact==keyboard and not books.is_empty():
+			var delta := p-DESK
+			var key := clampi(roundi(delta.x/.144+4),0,8)+9*clampi(roundi(1.5-delta.y/.128),0,3)
+			if last_key[i]!=key:
+				type_key(key)
+			last_key[i] = key
+		elif absf(p.z-DESK.z)>.17:
+			last_key[i] = -1
+	measure(robot,tare_down)
+	tram.position.z = 34.0*cos(elapsed*.17)
+	if push_drawer and not latched:
+		drawer_target = .89 if drawer_target<.1 else 0
+	latched = near_drawer and (latched or push_drawer)
+	drawer_out = move_toward(drawer_out,drawer_target,dt*.68)
 	drawer.position.z = 23.79+drawer_out
-	if contact == school_switch and not pressed:
+	if push_switch and not pressed:
 		lit = not lit
-		pressed = true
 		school_light.visible = lit
-	if robot.hand.position.distance_to(school_switch.position)>0.38:
-		pressed = false
+	pressed = near_switch and (pressed or push_switch)
 	var a := elapsed*0.27
 	dog.position = Vector3(25+3.64*sin(a),0,22+3.62*cos(a))
 	dog.rotation.y = a-PI/2

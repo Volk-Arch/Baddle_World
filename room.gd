@@ -46,7 +46,7 @@ func _ready():
 	add_child(world)
 	world.build()
 	world.add_child(robot)
-	robot.build(world)
+	robot.build(world,0)
 	world.add_child(station)
 	station.build(world)
 	world.add_child(life)
@@ -55,8 +55,6 @@ func _ready():
 	main_cam.fov = 53.0
 	main_cam.current = true
 	camera_at(overview,aim)
-	for port in Robot.PORTS:
-		motors[port] = 0.0
 	var args := OS.get_cmdline_user_args()
 	visitor = args.size()==3 and args[2]=="visitor"
 	if args.size() == 2 or visitor:
@@ -93,12 +91,18 @@ func _ready():
 		if peer.connect_to_host("127.0.0.1", int(args[0])) != OK:
 			get_tree().quit(1)
 	else:
+		configure(2)
 		life.start(args[0] if args.size() else "home")
 		if DisplayServer.get_name() != "headless":
 			manual = preload("res://manual.gd").new()
 			add_child(manual)
 			manual.start(self)
 		DisplayServer.window_set_title("Baddle World    •    WASD   /   ← ↑ ↓ →   /   IJKL UO   /   G F   /   1 2 3")
+
+func configure(count: int):
+	robot.configure(world,count)
+	for port in robot.ports:
+		motors[port] = 0.
 
 func _process(_dt):
 	if not controlled:
@@ -159,6 +163,11 @@ func poll_controller():
 		get_tree().quit(2)
 		return
 	if sequence == 0:
+		var count = packet.get("arms",1)
+		if (count!=1 and count!=2) or count < packet.get("resume",{}).get("arms",1):
+			get_tree().quit(2)
+			return
+		configure(int(count))
 		life.campus.network = packet.get("network",false)
 		continuous = packet.get("continuous",false)
 		if packet.has("resume"):
@@ -172,6 +181,10 @@ func poll_controller():
 			var servo: Dictionary = packet.get("resume",{}).get("servo",{})
 			var initial = servo.get("intent",robot.equilibrium().map(func(x): return clampf(x,-1.,1.)))
 			var velocity = servo.get("speed",motors.values())
+			if count == 2 and packet.has("resume") and packet.resume.get("arms",1)==1 and servo:
+				# Only saved v1 servos are widened. Live commands always require a complete row.
+				initial = initial + robot.equilibrium().slice(Robot.PORTS.size())
+				velocity = velocity + [0.,0.,0.,0.]
 			if not valid_row(initial) or not valid_row(velocity):
 				get_tree().quit(2)
 				return
@@ -219,7 +232,7 @@ func poll_controller():
 	get_tree().paused = false
 
 func valid_row(row) -> bool:
-	if not row is Array or row.size() != Robot.PORTS.size():
+	if not row is Array or row.size() != robot.ports.size():
 		return false
 	for value in row:
 		if typeof(value) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(value) or absf(value) > 1:
@@ -228,7 +241,7 @@ func valid_row(row) -> bool:
 
 func begin_interval():
 	var pull := []
-	pull.resize(Robot.PORTS.size())
+	pull.resize(robot.ports.size())
 	pull.fill(0.0)
 	accumulated = {"ticks":0,"pull":pull,"spin":0.,"speed":0.}
 	audio = PackedByteArray()
@@ -241,8 +254,10 @@ func _physics_process(dt):
 		get_tree().paused = true
 		return
 	if not controlled:
-		for i in KEYS.size():
-			motors[Robot.PORTS[i]] = float(Input.is_key_pressed(KEYS[i][1])) - float(Input.is_key_pressed(KEYS[i][0]))
+		for i in robot.ports.size():
+			var k: Array = KEYS[i if i<8 else i-4]
+			var active := i<4 or ((i>=8)==Input.is_key_pressed(KEY_SHIFT))
+			motors[robot.ports[i]] = float(Input.is_key_pressed(k[1]))-float(Input.is_key_pressed(k[0])) if active else 0.
 		if life.ticks%6==0:
 			robot.begin()
 		life.advance(motors,dt)
@@ -250,13 +265,13 @@ func _physics_process(dt):
 			manual.listen()
 	elif awaiting_frame or continuous:
 		var row: Array = robot.regulate(dt) if stroke.is_empty() else stroke[pulse % stroke.size()]
-		for i in Robot.PORTS.size():
-			motors[Robot.PORTS[i]] = row[i] if transmission.is_empty() else row[i]*transmission[i]
+		for i in robot.ports.size():
+			motors[robot.ports[i]] = row[i] if transmission.is_empty() else row[i]*transmission[i]
 		executed.append(row)
 		life.advance(motors,dt)
 		if stroke.is_empty():
 			if record_history:
-				# One tick = eight regulator outputs followed by ten instantaneous senses.
+				# One tick = all regulator outputs followed by all instantaneous senses.
 				history.append_array(PackedFloat32Array(row))
 				history.append_array(PackedFloat32Array(robot.senses(true)))
 			accumulated.ticks += 1

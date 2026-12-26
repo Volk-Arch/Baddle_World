@@ -84,17 +84,24 @@ func power(active: bool):
 
 func advance(robot):
 	# Debounce by release. Sliding along the side of the cabinet does not operate the switch.
-	var gap: Vector3 = robot.hand.position - button.position
-	var down: bool = gap.z > 0 and gap.z < 0.148 and absf(gap.x) < 0.09 and absf(gap.y) < 0.09 and (pressed or robot.touched == button)
+	var down := false
+	var replay := false
+	var nearby := false
+	for arm in robot.arms:
+		var gap: Vector3 = arm.hand.position - button.position
+		if gap.z>0 and gap.z<.148 and absf(gap.x)<.09 and absf(gap.y)<.09:
+			down = down or pressed or arm.touched==button
+		replay = replay or arm.touched==replay_button
+		nearby = nearby or arm.hand.position.distance_to(replay_button.position)<=.24
 	if down and not pressed:
 		power(not on)
 	pressed = down
-	if robot.touched == replay_button and not replay_down and not recent.is_empty():
+	if replay and not replay_down and not recent.is_empty():
 		playing = recent.duplicate()
 		playhead = 0
 		replay_lamp.material_override = get_parent().material("8ef2ca")
 		replay_down = true
-	if robot.hand.position.distance_to(replay_button.position)>0.24:
+	if not nearby:
 		replay_down = false
 	if ticks % 6 == 0:
 		if playhead<playing.size():

@@ -11,7 +11,7 @@ const MATERIAL := {
 	"metal": Vector3(1270., .044, 5200.),
 	"stone": Vector3(313., .007, 6800.)
 }
-var touch := false
+var touch := [false,false]
 var bump := false
 var bodies: Array = []
 var guides: Array = []
@@ -129,13 +129,15 @@ func contact(body: RigidBody3D, index: int, dt: float):
 
 func advance(robot, car, dt: float):
 	ground_space = robot.base.get_world_3d().direct_space_state
-	var pressed: bool = robot.tick_contact > 0.
+	for i in robot.arms.size():
+		var arm = robot.arms[i]
+		var pressed: bool = arm.tick_contact > 0.
+		if pressed and not touch[i]:
+			strike(arm.hand.global_position,material_of(arm.touched),8000.*arm.tick_contact)
+		touch[i] = pressed
 	var blocked: bool = robot.tick_bump > 0.
-	if pressed and not touch:
-		strike(robot.hand.global_position, material_of(robot.touched), 8000. * robot.tick_contact)
 	if blocked and not bump:
 		strike(robot.base.global_position + .45 * Vector3.UP, "metal" if car.driving else "wood", 9700. * robot.tick_bump)
-	touch = pressed
 	bump = blocked
 	for i in bodies.size():
 		contact(bodies[i], i, dt)
@@ -201,11 +203,11 @@ func mix(pcm: PackedByteArray, listener: Vector3):
 		pcm.encode_s16(i*2, clampi(sample, -32768, 32767))
 
 func snapshot() -> Dictionary:
-	return {"touch":touch, "bump":bump, "pulses":pulses.duplicate(true),
+	return {"touch":touch[0],"left_touch":touch[1], "bump":bump, "pulses":pulses.duplicate(true),
 		"tracks":tracks.duplicate(true), "previous":previous.duplicate(true)}
 
 func restore(saved: Dictionary, legacy_contact: bool):
-	touch = saved.get("touch", legacy_contact)
+	touch = [saved.get("touch",legacy_contact),saved.get("left_touch",false)]
 	bump = saved.get("bump", legacy_contact)
 	pulses = saved.get("pulses", []).duplicate(true)
 	tracks = saved.get("tracks", {}).duplicate(true)

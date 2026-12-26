@@ -16,6 +16,9 @@ const CREAM := "fff2d7"
 const HAND := 0.067
 const REACH := 0.704
 
+const Outing = preload("res://outing.gd")
+var outing: Outing
+var vehicle
 var enabled := false
 var beckon := true
 var level := 3
@@ -38,7 +41,8 @@ var touch_at := Vector3.ZERO
 var pushing := false
 var last_cycle := -1
 
-func build(f, body, bodies: Array):
+func build(f, body, bodies: Array, car = null):
+	vehicle = car
 	furniture = f
 	robot = body
 	props = bodies
@@ -119,16 +123,35 @@ func _make(saved: Dictionary = {}):
 			"elbow":f.orb(self,Vector3.ZERO,.074,COAT),"wrist":f.tube(self,Vector3.ZERO,.053,1.,SKIN,1.18),
 			"cuff":f.tube(self,Vector3.ZERO,.071,1.,COLLAR),"fore":f.tube(self,Vector3.ZERO,.067,1.,COAT,1.08)})
 
+func start_outing(with_invitation: bool):
+	beckon = with_invitation
+	if not adult:
+		var start_position := Outing.START
+		var hands := []
+		var yaw := Basis(Vector3.UP,-PI/2)
+		for side in [-1.,1.]:
+			hands.append(_array(start_position+yaw*Vector3(side*.31,.795,.126)))
+		_make({"pose":_array(start_position),"hands":hands})
+	start(true,1)
+	outing = Outing.new(self,vehicle)
+	outing.start()
+	adult.transform = Transform3D(Basis(Vector3.UP,-PI/2),Outing.START)
+	ball = null
+	_pose(0.,true)
+
 func start(active: bool, tier: int = 3):
+	if outing:
+		vehicle.end_demonstration()
+		outing = null
 	enabled = active
 	level = clampi(tier,1,3)
 	visible = active
 	if enabled and not adult:
 		_make()
 	if adult:
-		adult.collision_layer = int(enabled)
-		for a in arms:
-			a.palm.collision_layer = int(enabled)
+		for part in [adult,arms[0].palm,arms[1].palm]:
+			part.collision_layer = int(enabled)
+			part.collision_mask = int(enabled)
 	if not enabled:
 		return
 	seconds = 0.
@@ -158,9 +181,9 @@ func _select_ball():
 					ball = body
 					best = d
 
-func _walk(goal: int, dt: float):
+func walk_to(destination: Vector3, dt: float, face := Vector3.ZERO):
 	var before := adult.position
-	var delta: Vector3 = PATH[goal]-before
+	var delta := destination-before
 	var needed := delta.length()
 	if needed > .002:
 		adult.move_and_collide(delta.limit_length(dt*.72))
@@ -172,7 +195,9 @@ func _walk(goal: int, dt: float):
 		var side := 1. if previous%2 else -1.
 		footfall.emit(adult.to_global(Vector3(side*.101,0,.17)),speed)
 	var direction: Vector3 = robot.base.position-adult.position
-	if needed > .08 and speed>.02:
+	if face!=Vector3.ZERO:
+		direction = face
+	elif needed > .08 and speed>.02:
 		direction = delta
 	elif adult.position.distance_to(DESK)<.06 and action in ["point","push"]:
 		direction = Vector3.BACK
@@ -183,6 +208,10 @@ func advance(dt: float):
 	if not enabled or dt<=0.:
 		return
 	seconds += dt
+	if outing:
+		outing.advance(dt)
+		_pose(dt)
+		return
 	var t := fmod(seconds,36.)
 	var nearby := adult.position.distance_to(robot.base.position) < 4.8
 	if t < 4.8 and action != "push" and not pushing:
@@ -190,7 +219,7 @@ func advance(dt: float):
 	if t >= 4.8 and last_cycle != floori(seconds/36.):
 		last_cycle = floori(seconds/36.)
 		pushing = false
-		if level>=2 and nearby and ball and ball != robot.grasp and adult.position.distance_to(DESK)<.04:
+		if level>=2 and nearby and ball and not robot.holding(ball) and adult.position.distance_to(DESK)<.04:
 			touch_at = ball.position
 			var d := touch_at-adult.position
 			pushing = d.x>.14 and d.x<.61 and d.z>.44 and d.z<.74 and absf(d.y-.86)<.06
@@ -221,7 +250,7 @@ func advance(dt: float):
 			action = "wave"
 	if action=="invite" and not beckon:
 		action = "waiting"
-	_walk(target,dt)
+	walk_to(PATH[target],dt)
 	_pose(dt)
 
 func _pose(dt: float, initial := false, restored := false):
@@ -232,13 +261,21 @@ func _pose(dt: float, initial := false, restored := false):
 		lean = smoothstep(4.8,5.4,t)*(1.-smoothstep(6.38,7.06,t))
 	elif action=="point":
 		lean = .16
-	torso.position = Vector3(.02*sin(stride)*gait,.864+breathe-.022*gait*absf(sin(stride))-.04*lean,0)
-	torso.rotation.x = .54*lean
+	elif action=="handle":
+		lean = .24
+	var seated := outing.seated if outing else 0.
+	var height := .864+breathe-.022*gait*absf(sin(stride))-.04*lean
+	torso.position = Vector3(.02*sin(stride)*gait,lerpf(height,.544+breathe,seated),0)
+	torso.rotation.x = .54*lean+.22*sin(PI*seated)
 	for leg in legs:
 		var s: float = leg.s
 		var foot := Vector3(.102*s,.081+.095*maxf(.0,-s*sin(stride))*gait,.208*s*cos(stride)*gait)
+		foot = foot.lerp(Vector3(s*.117,.427,.54),seated)
 		var hip := torso.position+Vector3(.1*s,0,0)
-		var knee := (hip+foot)*.5+Vector3.BACK*sqrt(maxf(.0,.406*.406-hip.distance_squared_to(foot)*.25))
+		# Project the knee direction perpendicular to the hip-to-ankle axis.
+		# A horizontal seated leg needs the same link lengths as a standing leg.
+		var bend := Vector3.BACK.slide((foot-hip).normalized()).normalized()
+		var knee := (hip+foot)*.5+bend*sqrt(maxf(.0,.406*.406-hip.distance_squared_to(foot)*.25))
 		leg.shoe.position = foot
 		leg.knee.position = knee
 		_bar(leg.thigh,knee,hip)
@@ -246,6 +283,13 @@ func _pose(dt: float, initial := false, restored := false):
 	var look_at_point: Vector3 = robot.head.global_position
 	if ball and action in ["point","push"]:
 		look_at_point = ball.global_position
+	elif outing:
+		if action in ["handle","offer"]:
+			look_at_point = vehicle.handle.global_position
+		elif seated>0.:
+			look_at_point = vehicle.to_global(Vector3(-.33,1.25,-7.))
+		elif action=="walk" and gait>.1:
+			look_at_point = adult.to_global(Vector3(0,1.2,3.))
 	var look := torso.to_local(look_at_point)-head.position
 	if not restored:
 		gaze.x = rotate_toward(gaze.x,clampf(atan2(-look.y,Vector2(look.x,look.z).length()),-.61,.65),dt*3.7)
@@ -256,7 +300,7 @@ func _pose(dt: float, initial := false, restored := false):
 		var shoulder := torso.to_global(Vector3(.218*s,.455,0))
 		var local := Vector3(s*.31,.795,.126-.24*s*cos(stride)*gait)
 		var pitch := 1.27
-		var point := action=="point" and s>0.
+		var point := action in ["point","offer"] and s>0.
 		if action=="wave" and s<0.:
 			local = Vector3(-.492+.126*sin(seconds*8.),1.704+.052*cos(seconds*8.),.219)
 			pitch = -1.39
@@ -264,6 +308,9 @@ func _pose(dt: float, initial := false, restored := false):
 			var curl := .5+.5*sin(seconds*4.1)
 			local = Vector3(s*(.506-.138*curl),1.122+.187*curl,.493-.19*curl)
 			pitch = -.16-.93*curl
+		elif action in ["handle","offer"] and s>0.:
+			local = adult.to_local(vehicle.handle.global_position)
+			pitch = .55
 		elif point:
 			local = adult.to_local(ball.global_position+Vector3(-.035,.238,-.213))
 			pitch = .80
@@ -274,18 +321,26 @@ func _pose(dt: float, initial := false, restored := false):
 			var path := touch_at+Vector3(-.237+.174*stroke,.016+.211*(1.-approach+release),-.008)
 			local = adult.to_local(path)
 			pitch = .52
+		if seated>0.:
+			var grip: Vector3 = vehicle.steering_wheel.to_global(Vector3(-s*.171,.036,.027))
+			local = local.lerp(adult.to_local(grip),seated)
+			pitch = lerpf(pitch,.03,seated)
 		var palm: CharacterBody3D = a.palm
 		var goal := shoulder+(adult.to_global(local)-shoulder).limit_length(REACH)
 		if initial:
 			palm.global_position = goal
+		elif not restored and outing and vehicle.demonstrating:
+			palm.global_position = palm.global_position.move_toward(goal,3.*dt)
 		elif not restored:
 			var motion := (goal-palm.global_position).limit_length(1.69*dt)
 			var hit := palm.move_and_collide(motion)
+			if hit and outing and s>0.:
+				outing.contact(hit)
 			if hit and hit.get_collider() is RigidBody3D:
 				# A moving palm transfers momentum only across its actual contact
 				# normal. A miss, blocked stroke or an occupied hand can fail.
 				var other := hit.get_collider() as RigidBody3D
-				if other != robot.grasp:
+				if not robot.holding(other):
 					var normal := -hit.get_normal()
 					var closing := maxf(0.,normal.dot(motion/dt-other.linear_velocity))
 					var reduced := 1./(1./other.mass+1./.12)
@@ -315,10 +370,13 @@ static func _v(a: Array) -> Vector3:
 func snapshot() -> Dictionary:
 	if not enabled:
 		return {}
-	return {"level":level,"beckon":beckon,"seconds":seconds,"stage":stage,"action":action,"pose":_array(adult.position),
+	var saved := {"level":level,"beckon":beckon,"seconds":seconds,"stage":stage,"action":action,"pose":_array(adult.position),
 		"yaw":adult.rotation.y,"gaze":[gaze.x,gaze.y],"stride":stride,"gait":gait,"pushing":pushing,
 		"cycle":last_cycle,"touch_at":_array(touch_at),"ball":props.find(ball),
 		"hands":[_array(arms[0].palm.position),_array(arms[1].palm.position)]}
+	if outing:
+		saved["outing"] = outing.snapshot()
+	return saved
 
 func restore(saved: Dictionary):
 	if not saved.is_empty() and not adult:
@@ -342,4 +400,7 @@ func restore(saved: Dictionary):
 	ball = props[i] if i>=0 and i<props.size() else null
 	for j in arms.size():
 		arms[j].palm.position = _v(saved.hands[j])
+	if saved.has("outing"):
+		outing = Outing.new(self,vehicle)
+		outing.restore(saved.outing)
 	_pose(0.,false,true)

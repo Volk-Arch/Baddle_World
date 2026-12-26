@@ -17,7 +17,7 @@ var hints: Label3D
 var keys: Array[Label3D] = []
 var input := PackedStringArray()
 var english := false
-var last_key := -1
+var last_key := [-1,-1]
 var pcm := PackedByteArray()
 var visitor_cam: Camera3D
 var stream: AudioStreamGeneratorPlayback
@@ -188,12 +188,15 @@ func advance(robot):
 		if release==0:
 			tint(highlight,Color("fff1ca"))
 	if not visitor_cam:
-		var on_key: bool = robot.touched==plate and robot.hand.position.z>DESK.z
-		var on_glass: bool = robot.touched==tablet and robot.hand.position.z>DISPLAY.z
-		var index: int = at(robot.hand.position) if on_key or on_glass else -1
-		if index>=0 and index!=last_key:
-			key(index)
-		last_key = index
+		for i in robot.arms.size():
+			var arm = robot.arms[i]
+			var p: Vector3 = arm.hand.position
+			var on_key: bool = arm.touched==plate and p.z>DESK.z
+			var on_glass: bool = arm.touched==tablet and p.z>DISPLAY.z
+			var index: int = at(p) if on_key or on_glass else -1
+			if index>=0 and index!=last_key[i]:
+				key(index)
+			last_key[i] = index
 
 func receive(packet: Dictionary):
 	if packet.has("image"):

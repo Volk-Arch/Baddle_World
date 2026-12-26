@@ -24,14 +24,12 @@ func _setup():
 	body.build(f)
 	body.base.position.z = 1.64
 	body.head.rotation.x = -.17
-	body.hand.position = body.base.to_global(body.target)
-	body.update_arm()
 	var station := preload("res://station.gd").new()
 	f.add_child(station)
 	station.build(f)
 	f.add_child(life)
 	life.build(f,body,station)
-	for port in body.PORTS:
+	for port in body.ports:
 		motors[port] = 0.
 	teacher.footfall.connect(_step)
 	teacher.tap.connect(_contact)

@@ -31,5 +31,15 @@
   "again": "А теперь ты.",
   "drive": "Едешь.",
   "hand": "Рука.",
-  "slip": "Скользит."
+  "slip": "Скользит.",
+  "street_hello": "Смотри, машина.",
+  "street_walk": "Я иду.",
+  "street_call": "Пойдём со мной!",
+  "street_handle": "Ручка.",
+  "street_board": "Сажусь.",
+  "street_drive": "Еду.",
+  "street_brake": "Торможу.",
+  "street_stop": "Стоим.",
+  "street_exit": "Выхожу.",
+  "street_offer": "Теперь ты."
 }
