@@ -12,6 +12,8 @@ var closure := 0.0
 var contact := 0.0
 var touched: Object
 var bump := 0.0
+var tick_contact := 0.0
+var tick_bump := 0.0
 var speed := 0.0
 var spin := 0.0
 var target := Vector3(0.15,0.89,-0.68)
@@ -77,6 +79,18 @@ func begin():
 	contact = 0.0
 	bump = 0.0
 
+func begin_tick():
+	tick_contact = 0.0
+	tick_bump = 0.0
+
+func press(amount: float):
+	tick_contact = maxf(tick_contact,amount)
+	contact = maxf(contact,amount)
+
+func impact(amount: float):
+	tick_bump = maxf(tick_bump,amount)
+	bump = maxf(bump,amount)
+
 func equilibrium() -> Array:
 	var p := base.to_local(hand.position)
 	return [0.,0.,-head.rotation.y/1.4,2.*inverse_lerp(MIN_TILT,0.65,head.rotation.x)-1.,
@@ -116,7 +130,7 @@ func move(m: Dictionary, dt: float):
 	speed = m.drive
 	if hit:
 		speed = hit.get_travel().dot(-base.basis.z) / dt
-		bump = maxf(bump, absf(m.drive-speed))
+		impact(absf(m.drive-speed))
 		if hit.get_collider() is RigidBody3D:
 			hit.get_collider().apply_central_impulse(-hit.get_normal() * bump * 0.045)
 	look(m,dt)
@@ -129,7 +143,7 @@ func move(m: Dictionary, dt: float):
 	if collision:
 		var other := touched
 		var pressure := maxf(0.0, -motion.dot(collision.get_normal()) / dt)
-		contact = maxf(contact,clampf(0.12 + pressure,0,1))
+		press(clampf(0.12 + pressure,0,1))
 		if other is RigidBody3D:
 			if closure > 0.35 and not grasp:
 				grasp = other
@@ -150,7 +164,7 @@ func move(m: Dictionary, dt: float):
 			hand.position = old_hand
 			spin = 0
 		speed = (base.position - old_base.origin).dot(-base.basis.z) / dt
-		bump = maxf(bump,absf(m.drive-speed))
+		impact(absf(m.drive-speed))
 	target = base.to_local(hand.position).clamp(MIN_HAND,MAX_HAND)
 	if grasp:
 		var gap := hand.to_global(offset) - grasp.position
@@ -158,12 +172,13 @@ func move(m: Dictionary, dt: float):
 			hand.remove_collision_exception_with(grasp)
 			grasp = null
 		else:
-			contact = maxf(contact,closure)
+			press(closure)
 			grasp.apply_central_force((gap*165.0 - grasp.linear_velocity*8.6).limit_length(23.0))
 	update_arm()
 
-func senses() -> Array:
+func senses(instant := false) -> Array:
 	var local := base.to_local(hand.position)
 	return [speed,spin/1.6,-head.rotation.y/1.4,head.rotation.x/1.32,
-		local.x/0.72,local.y/1.48,-local.z/1.19,closure,contact,bump]
+		local.x/0.72,local.y/1.48,-local.z/1.19,closure,
+		tick_contact if instant else contact,tick_bump if instant else bump]
 

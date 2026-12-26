@@ -131,7 +131,7 @@ func step(robot,m: Dictionary,dt: float):
 		if impact.get_collider() is RigidBody3D:
 			impact.get_collider().apply_central_impulse(-impact.get_normal()*absf(speed)*0.24)
 		transform = old_pose
-		robot.bump = maxf(robot.bump,minf(1,absf(speed)*0.42))
+		robot.impact(minf(1,absf(speed)*0.42))
 		speed = 0.0
 		rate = 0
 	distance += absf(speed)*dt

@@ -27,6 +27,9 @@ var pulse := 0
 var executed: Array = []
 var accumulated := {}
 var audio := PackedByteArray()
+var record_history := false
+var history := PackedFloat32Array()
+var transmission: Array = []
 var sequence := 0
 var last_command := 0
 var main_cam := Camera3D.new()
@@ -154,6 +157,7 @@ func _process(_dt):
 		else:
 			life.start(packet.get("spawn","home"))
 		if packet.has("intent"):
+			record_history = packet.get("history",false)
 			var servo: Dictionary = packet.get("resume",{}).get("servo",{})
 			var initial = servo.get("intent",robot.equilibrium().map(func(x): return clampf(x,-1.,1.)))
 			var velocity = servo.get("speed",motors.values())
@@ -173,7 +177,16 @@ func _process(_dt):
 			if not valid_row(goal):
 				get_tree().quit(2)
 				return
+			if record_history:
+				accumulated.previous_ticks = accumulated.ticks
 			robot.intent = goal
+		# Optional test rig downstream of the motor copy. No rig state in observations.
+		if record_history and packet.has("transmission"):
+			var gain = packet.transmission
+			if not valid_row(gain) or gain.min() < 0:
+				get_tree().quit(2)
+				return
+			transmission = gain
 		stroke = []
 	else:
 		var cmd = packet.get("motors")
@@ -208,6 +221,7 @@ func begin_interval():
 	pull.fill(0.0)
 	accumulated = {"ticks":0,"pull":pull,"spin":0.,"speed":0.}
 	audio = PackedByteArray()
+	history = PackedFloat32Array()
 	robot.begin()
 
 func _physics_process(dt):
@@ -222,10 +236,15 @@ func _physics_process(dt):
 	elif awaiting_frame or continuous:
 		var row: Array = robot.regulate(dt) if stroke.is_empty() else stroke[pulse % stroke.size()]
 		for i in Robot.PORTS.size():
-			motors[Robot.PORTS[i]] = row[i]
+			motors[Robot.PORTS[i]] = row[i] if transmission.is_empty() else row[i]*transmission[i]
 		executed.append(row)
+		robot.begin_tick()
 		life.advance(motors,dt)
 		if stroke.is_empty():
+			if record_history:
+				# One tick = eight regulator outputs followed by ten instantaneous senses.
+				history.append_array(PackedFloat32Array(row))
+				history.append_array(PackedFloat32Array(robot.senses(true)))
 			accumulated.ticks += 1
 			for i in row.size():
 				accumulated.pull[i] += row[i]
@@ -257,8 +276,11 @@ func capture():
 		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var body: Array = robot.senses()
 	var pcm := audio
+	var trace := history
 	var state: Dictionary = life.snapshot()
 	if stroke.is_empty():
+		if record_history and not accumulated.has("previous_ticks"):
+			accumulated.previous_ticks = accumulated.ticks
 		state["servo"] = {"intent":robot.intent.duplicate(),"speed":robot.motor_speed.duplicate(),
 			"stroke":executed.duplicate(),"integral":accumulated}
 	executed.clear()
@@ -272,6 +294,9 @@ func capture():
 			station.remember(image)
 		chunks.append(image.get_data() if i < 2 else image.save_jpg_to_buffer(0.86))
 	chunks.append(pcm)
+	if not trace.is_empty():
+		# Unprefixed float32 tail after PCM. Length = integral.ticks * 18 * 4 bytes.
+		chunks.append(trace.to_byte_array())
 	var query: String = life.campus.request
 	if query.is_empty():
 		query = life.computer.consume()
