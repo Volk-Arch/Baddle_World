@@ -18,6 +18,7 @@ const RESPONSE_S := .2
 var rates := [0.,0.,1.6/1.4,2.2/(.65-MIN_TILT)]
 var intent: Array = []
 var motor_speed: Array = []
+var velocity_mode := false
 
 func build(f,count := 2):
 	base.position = Vector3(0,0,0.99)
@@ -89,16 +90,16 @@ func equilibrium() -> Array:
 	return q
 
 func regulate(dt: float) -> Array:
-	# A free shaft holds speed. A joint holds an equilibrium angle or extension.
-	# Its restoring force and viscous damping act at each physics tick, including
-	# while no new intention arrives. Both have the same finite torque budget.
-	var q := equilibrium()
+	# MM drives every shaft in the same speed units as its efferent copy.
+	# Position clients keep the joint spring. Both modes observe the same
+	# acceleration, speed and mechanical limits on each physics tick.
+	var q := [] if velocity_mode else equilibrium()
 	var omega := 1. / RESPONSE_S
 	for i in ports.size():
 		var rate: float = rates[i]
 		var v: float = motor_speed[i]
 		var acceleration: float = omega * (intent[i]-v)
-		if rate > 0.:
+		if not velocity_mode and rate > 0.:
 			acceleration = omega * (omega * (intent[i]-q[i]) / rate - 2. * v)
 		motor_speed[i] = clampf(v + clampf(acceleration,-omega,omega)*dt,-1.,1.)
 	return motor_speed.duplicate()

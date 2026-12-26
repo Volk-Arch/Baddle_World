@@ -65,6 +65,7 @@ func check(ok: bool, message: String):
 
 func fixture(where: Vector3):
 	for arm in robot.arms:
+		arm.closure = 0.
 		arm.target = Vector3(arm.side*.25,.85,-.5)
 	life.place_robot(where,0,-.1)
 
@@ -160,13 +161,72 @@ func restore(save: Dictionary):
 	measure()
 	snapshots += 1
 
+func reject_contact(number: int,delta: Vector3,close: int,commands: Dictionary):
+	var where := ORIGIN+Vector3(number*2,0,-5)
+	var point := where+Vector3(.25,.83,-.50)+delta
+	world.solid(point-Vector3.UP*.1,Vector3(.4,.06,.15),"986331")
+	var block = world.toy(point,.14,"c84936","cube")
+	fixture(where)
+	await drive(close,{"grip":1.})
+	var contact := false
+	for i in 12:
+		await drive(1,commands)
+		if robot.right.touched==block:
+			contact = true
+			check(robot.right.tick_contact>0.,"missing pressure")
+		check(not robot.right.grasp,"unexpected attachment")
+	check(contact,"missed fixture")
+	await drive(8)
+	check(not robot.right.grasp,"delayed attachment")
+
+func pad_contacts():
+	stage = "pads"
+	var where := ORIGIN+Vector3(-8,0,-5)
+	world.solid(where+Vector3(0,.727,-.69),Vector3(1.,.06,.3),"986331")
+	var ball = world.toy(where+Vector3(.25,.85,-.69),.186,"c84936","ball")
+	var fixed = world.toy(where+Vector3(-.208,.827,-.69),.14,"c84936","cube")
+	fixed.freeze = true
+	fixture(where)
+	var unilateral := false
+	for i in 22:
+		await drive(1,{"grip":1.,"left_grip":1.})
+		var left = robot.arms[1]
+		unilateral = unilateral or (left.touched==fixed and left.tick_contact>0.)
+		check(not left.grasp,"single pad attached")
+	check(unilateral,"no single pad pressure")
+	check(robot.right.grasp==ball,"round shape missed")
+	await drive(38,{"lift":.46})
+	check(robot.right.grasp==ball and ball.position.y>where.y+1.,"round shape fell")
+	ball.apply_central_impulse(Vector3.RIGHT*.54)
+	await drive(3)
+	check(not robot.right.grasp and robot.right.closure>.99,"lost contact retained")
+	check(not robot.right.hand.get_collision_exceptions().has(ball),"stale exclusion on slip")
+
 func pickups():
+	stage = "preclosed"
+	await reject_contact(0,Vector3(0,0,-.28),22,{"reach":1.,"grip":1.})
+	stage = "closing too late"
+	await reject_contact(-1,Vector3(0,0,-.28),14,{"reach":1.,"grip":.15})
+	stage = "idle grip"
+	await reject_contact(1,Vector3(0,0,-.16),9,{"reach":.25})
+	stage = "side"
+	await reject_contact(2,Vector3(.16,0,0),8,{"slide":.25,"grip":1.})
+	stage = "back"
+	await reject_contact(-2,Vector3(0,0,.16),8,{"reach":-.25,"grip":1.})
+	await pad_contacts()
 	stage = "pickup"
 	fixture(TABLE)
-	await drive(8,{"grip":1.,"left_grip":1.})
-	await drive(19,{"reach":.56,"left_reach":.56,"grip":1.,"left_grip":1.})
+	await drive(15,{"reach":.56,"left_reach":.56})
+	for i in 2:
+		grasped(i,false)
+	# Close around both blocks without a palm collision or a moving wrist.
+	await drive(22,{"grip":1.,"left_grip":1.})
 	for i in 2:
 		grasped(i,true)
+		var arm = robot.arms[i]
+		check(arm.tick_contact>0. and arm.touched==blocks[i],"silent pinch")
+		var width: float = arm.fingers[1].position.x-arm.fingers[0].position.x-arm.fingers[0].mesh.size.x
+		check(absf(width-.14)<.001,"finger penetration")
 	await drive(47,{"lift":.48,"left_lift":.37,"slide":.18,"left_slide":-.12})
 	await drive(12,{"left_grip":-.35})
 	for i in 2:
@@ -183,7 +243,12 @@ func pickups():
 			world.free()
 			build()
 		restore(save)
-		await drive(12)
+		# Jolt publishes restored transforms on the next physics tick.
+		await drive(1)
+		for arm in robot.arms:
+			var width: float = arm.fingers[1].position.x-arm.fingers[0].position.x-arm.fingers[0].mesh.size.x
+			check(absf(width-.14)<.002,"restored finger penetration")
+		await drive(11)
 		for i in 2:
 			grasped(i,true)
 	await drive(45,{"grip":-1.,"left_grip":-1.})

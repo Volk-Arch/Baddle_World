@@ -178,18 +178,9 @@ func poll_controller():
 			life.start(packet.get("spawn","home"))
 		if packet.has("intent"):
 			record_history = packet.get("history",false)
-			var servo: Dictionary = packet.get("resume",{}).get("servo",{})
-			var initial = servo.get("intent",robot.equilibrium().map(func(x): return clampf(x,-1.,1.)))
-			var velocity = servo.get("speed",motors.values())
-			if count == 2 and packet.has("resume") and packet.resume.get("arms",1)==1 and servo:
-				# Only saved v1 servos are widened. Live commands always require a complete row.
-				initial = initial + robot.equilibrium().slice(Robot.PORTS.size())
-				velocity = velocity + [0.,0.,0.,0.]
-			if not valid_row(initial) or not valid_row(velocity):
+			if not start_servo(packet):
 				get_tree().quit(2)
 				return
-			robot.intent = initial
-			robot.motor_speed = velocity
 			begin_interval()
 	if packet.has("answer"):
 		life.campus.web_result(packet.answer)
@@ -230,6 +221,31 @@ func poll_controller():
 	if not continuous:
 		robot.begin()
 	get_tree().paused = false
+
+func start_servo(packet: Dictionary) -> bool:
+	var saved: Dictionary = packet.get("resume",{})
+	var servo: Dictionary = saved.get("servo",{})
+	var previous = servo.get("velocity",false)
+	var requested = packet.get("velocity",previous)
+	if not previous is bool or not requested is bool:
+		return false
+	var neutral := robot.ports.map(func(_port): return 0.) if requested else robot.equilibrium().map(func(x): return clampf(x,-1.,1.))
+	var initial = servo.get("intent",neutral)
+	var speed = servo.get("speed",motors.values())
+	if robot.arms.size()==2 and saved.get("arms",1)==1 and servo:
+		# Only saved v1 servos are widened. Live commands always require a complete row.
+		initial = initial + neutral.slice(Robot.PORTS.size())
+		speed = speed + [0.,0.,0.,0.]
+	if not valid_row(initial) or not valid_row(speed):
+		return false
+	# Preserve inertia and the two base speeds on a change of units.
+	# Never turn a saved joint angle into a sustained velocity.
+	if previous != requested:
+		initial = initial.slice(0,2) + neutral.slice(2)
+	robot.velocity_mode = requested
+	robot.intent = initial
+	robot.motor_speed = speed.duplicate()
+	return true
 
 func valid_row(row) -> bool:
 	if not row is Array or row.size() != robot.ports.size():
@@ -306,7 +322,7 @@ func capture():
 	if stroke.is_empty():
 		if record_history and not accumulated.has("previous_ticks"):
 			accumulated.previous_ticks = accumulated.ticks
-		state["servo"] = {"intent":robot.intent.duplicate(),"speed":robot.motor_speed.duplicate(),
+		state["servo"] = {"velocity":robot.velocity_mode,"intent":robot.intent.duplicate(),"speed":robot.motor_speed.duplicate(),
 			"stroke":executed.duplicate(),"integral":accumulated}
 	executed.clear()
 	begin_interval()
