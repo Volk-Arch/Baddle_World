@@ -146,7 +146,7 @@ func step(robot,m: Dictionary,dt: float):
 
 func mix(pcm: PackedByteArray):
 	if driving and absf(speed)>0.02:
-		for i in 2205:
+		for i in range(0,pcm.size(),2):
 			engine_phase = fmod(engine_phase+TAU*(68+absf(speed)*18)/22050,TAU)
 			var engine := int(minf(absf(speed),5.0)*260*(sin(engine_phase)+0.37*sin(engine_phase*2)))
-			pcm.encode_s16(i*2,clampi(engine+pcm.decode_s16(i*2),-32768,32767))
+			pcm.encode_s16(i,clampi(engine+pcm.decode_s16(i),-32768,32767))

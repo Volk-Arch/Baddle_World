@@ -130,9 +130,10 @@ func move(m: Dictionary, dt: float):
 	speed = m.drive
 	if hit:
 		speed = hit.get_travel().dot(-base.basis.z) / dt
-		impact(absf(m.drive-speed))
+		var force := absf(m.drive-speed)
+		impact(force)
 		if hit.get_collider() is RigidBody3D:
-			hit.get_collider().apply_central_impulse(-hit.get_normal() * bump * 0.045)
+			hit.get_collider().apply_central_impulse(-hit.get_normal() * force * 0.045)
 	look(m,dt)
 	target += Vector3(m.slide, m.lift, -m.reach) * 0.82 * dt
 	target = target.clamp(MIN_HAND,MAX_HAND)

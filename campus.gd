@@ -392,9 +392,9 @@ func mix(pcm: PackedByteArray,p: Vector3):
 	if cursor<0 or cursor>=narration.size():
 		return
 	var gain := 1.0/(1.0+p.distance_squared_to(DESK))
-	for i in 2205:
-		var sample := pcm.decode_s16(i*2) + gain*narration.decode_s16(cursor)
-		pcm.encode_s16(i*2,clampi(roundi(sample),-32768,32767))
+	for i in range(0,pcm.size(),2):
+		var sample := pcm.decode_s16(i) + gain*narration.decode_s16(cursor)
+		pcm.encode_s16(i,clampi(roundi(sample),-32768,32767))
 		cursor += 2
 		if cursor >= narration.size():
 			cursor = -1

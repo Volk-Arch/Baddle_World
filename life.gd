@@ -3,6 +3,8 @@ extends Node3D
 const Town = preload("res://town.gd")
 const Campus = preload("res://campus.gd")
 const Vehicle = preload("res://car.gd")
+const BLOCK_TICKS := 6
+const BLOCK_SAMPLES := 2205 # 100 ms at 22050 Hz
 var town := Town.new()
 var campus := Campus.new()
 var car := Vehicle.new()
@@ -12,6 +14,7 @@ var robot
 var radio
 var bodies: Array[RigidBody3D] = []
 var ticks := 0
+var audio_block := PackedByteArray()
 var region := ""
 var cam_at := Vector3.ZERO
 var cam_aim := Vector3.ZERO
@@ -78,7 +81,9 @@ func start(at: String):
 	update_cameras()
 
 func advance(m: Dictionary,dt: float):
+	mix_tick()
 	ticks += 1
+	robot.begin_tick()
 	car.step(robot,m,dt)
 	var elapsed := ticks/60.0
 	town.animate(robot.base.position,elapsed,dt)
@@ -88,9 +93,9 @@ func advance(m: Dictionary,dt: float):
 	computer.advance(robot)
 	radio.advance(robot)
 	route += absf(robot.speed)*dt
-	if robot.bump>0.05 and not was_hit:
+	if robot.tick_bump>0.05 and not was_hit:
 		impacts += 1
-	was_hit = robot.bump>0.05
+	was_hit = robot.tick_bump>0.05
 
 func update_cameras():
 	var p: Vector3 = robot.base.position
@@ -163,12 +168,26 @@ func camera(cam: Camera3D,top: bool):
 		cam.fov = 53.0 if zone=="home" else (40.0 if zone=="bench" else 65.0)
 		cam.look_at(cam_aim)
 
-func sound():
-	var pcm: PackedByteArray = radio.sound(robot)
-	campus.mix(pcm,robot.head.global_position)
-	computer.mix(pcm,robot.head.global_position)
+func mix_tick():
+	# Only the state at the beginning of this tick is known. Share exact
+	# sample boundaries across all sources (368, 367, ... at 60 Hz).
+	var step := ticks % BLOCK_TICKS
+	if step == 0:
+		audio_block = PackedByteArray()
+	var width := float(BLOCK_SAMPLES) / BLOCK_TICKS
+	var count := ceili((step+1)*width) - ceili(step*width)
+	var pcm := PackedByteArray()
+	pcm.resize(count*2)
+	pcm.fill(0)
+	var listener: Vector3 = robot.head.global_position
+	radio.mix(pcm,listener)
+	campus.mix(pcm,listener)
+	computer.mix(pcm,listener)
 	car.mix(pcm)
-	return pcm
+	audio_block.append_array(pcm)
+
+func sound() -> PackedByteArray:
+	return audio_block
 
 func vec(p: Vector3) -> Array:
 	return [p.x,p.y,p.z]
@@ -186,7 +205,8 @@ func snapshot() -> Dictionary:
 		"grip":robot.closure,"held":bodies.find(robot.grasp),"offset":vec(robot.offset),
 		"props":props,"in_car":car.driving,"car":vec(car.position),"car_yaw":car.rotation.y,
 		"speed":car.speed,"steer":car.wheel_angle,"distance":car.distance,"exit_time":car.exit_time,
-		"phase":car.engine_phase,"was_hit":was_hit,"contact":radio.previous_contact,
+		"phase":car.engine_phase,"was_hit":was_hit,"contact":radio.previous_contact or radio.previous_bump,
+		"impact_sound":radio.impact_state(),
 		"door":town.open,"drawer":campus.drawer_out,"drawer_target":campus.drawer_target,
 		"lamp":campus.lit,"radio":radio.on,"audio":radio.cursor,"monitor":radio.ticks,
 		"review":radio.playing.size(),"playhead":radio.playhead,
@@ -223,7 +243,7 @@ func restore(s: Dictionary) -> bool:
 	car.speed = s.speed
 	car.engine_phase = s.phase
 	was_hit = s.was_hit
-	radio.previous_contact = s.contact
+	radio.restore_impact(s.get("impact_sound",{}),s.contact)
 	car.wheel_angle = s.steer
 	car.exit_time = s.exit_time
 	robot.target = v(s.target)

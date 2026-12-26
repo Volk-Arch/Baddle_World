@@ -209,11 +209,14 @@ func receive(packet: Dictionary):
 	if packet.has("mute"):
 		pcm.clear()
 	if packet.has("audio"):
-		pcm = Marshalls.base64_to_raw(packet.audio)
+		var incoming := Marshalls.base64_to_raw(packet.audio)
+		if incoming.size() % 2 != 0:
+			return
+		pcm.append_array(incoming)
 		if stream:
 			var frames := PackedVector2Array()
-			for i in floori(pcm.size()/2.0):
-				var level := pcm.decode_s16(i*2)/32768.0
+			for i in range(0,incoming.size(),2):
+				var level := incoming.decode_s16(i)/32768.0
 				frames.append(Vector2(level,level))
 			if stream.can_push_buffer(frames.size()):
 				stream.push_buffer(frames)
@@ -222,10 +225,11 @@ func mix(samples: PackedByteArray,listener: Vector3):
 	if pcm.is_empty():
 		return
 	var gain := clampf(1.24/(1.0+listener.distance_to(DISPLAY)*0.52)-0.13,0,0.92)
-	for i in range(0,mini(pcm.size(),samples.size()),2):
+	var consumed := mini(pcm.size(),samples.size())
+	for i in range(0,consumed,2):
 		var v := samples.decode_s16(i) + roundi(pcm.decode_s16(i)*gain)
 		samples.encode_s16(i,clampi(v,-32768,32767))
-	pcm.clear()
+	pcm = pcm.slice(consumed)
 
 func _exit_tree():
 	if speaker.stream:

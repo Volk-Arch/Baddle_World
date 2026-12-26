@@ -238,7 +238,6 @@ func _physics_process(dt):
 		for i in Robot.PORTS.size():
 			motors[Robot.PORTS[i]] = row[i] if transmission.is_empty() else row[i]*transmission[i]
 		executed.append(row)
-		robot.begin_tick()
 		life.advance(motors,dt)
 		if stroke.is_empty():
 			if record_history:
