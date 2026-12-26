@@ -21,6 +21,8 @@ var outing: Outing
 var vehicle
 var enabled := false
 var beckon := true
+# Paired greeting probe. Keep voice, gaze and timing identical.
+var wave_hand := true
 var level := 3
 var seconds := 0.
 var action := "idle"
@@ -301,7 +303,7 @@ func _pose(dt: float, initial := false, restored := false):
 		var local := Vector3(s*.31,.795,.126-.24*s*cos(stride)*gait)
 		var pitch := 1.27
 		var point := action in ["point","offer"] and s>0.
-		if action=="wave" and s<0.:
+		if wave_hand and action=="wave" and s<0.:
 			local = Vector3(-.492+.126*sin(seconds*8.),1.704+.052*cos(seconds*8.),.219)
 			pitch = -1.39
 		elif action=="invite":
@@ -370,7 +372,7 @@ static func _v(a: Array) -> Vector3:
 func snapshot() -> Dictionary:
 	if not enabled:
 		return {}
-	var saved := {"level":level,"beckon":beckon,"seconds":seconds,"stage":stage,"action":action,"pose":_array(adult.position),
+	var saved := {"level":level,"beckon":beckon,"wave_hand":wave_hand,"seconds":seconds,"stage":stage,"action":action,"pose":_array(adult.position),
 		"yaw":adult.rotation.y,"gaze":[gaze.x,gaze.y],"stride":stride,"gait":gait,"pushing":pushing,
 		"cycle":last_cycle,"touch_at":_array(touch_at),"ball":props.find(ball),
 		"hands":[_array(arms[0].palm.position),_array(arms[1].palm.position)]}
@@ -385,6 +387,7 @@ func restore(saved: Dictionary):
 	if not enabled:
 		return
 	beckon = saved.get("beckon",true)
+	wave_hand = saved.get("wave_hand",true)
 	seconds = saved.seconds
 	stage = int(saved.stage)
 	action = saved.action
