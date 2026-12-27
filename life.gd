@@ -95,6 +95,10 @@ func start(at: String):
 			for arm in robot.arms:
 				arm.target = arm.bounded(Vector3(0.25 * arm.side, 0.94, -0.52))
 			place_robot(Cradle.TILT_START,Cradle.TILT_YAW,Cradle.TILT_HEAD)
+		"push":
+			for arm in robot.arms:
+				arm.target = arm.bounded(Vector3(0.24 * arm.side, 0.86, -0.46))
+			place_robot(Cradle.PUSH_START,Cradle.PUSH_YAW,Cradle.PUSH_HEAD)
 		"objects","show","reading": place_robot(Vector3(0,0,1.64),0,-0.17)
 		"lesson","walk": place_robot(Vector3(-1.16,0,2.54),-.085,-.11)
 		"outing","outing_quiet": place_robot(Vector3(-1.8,0,6.0),-1.92,-.09)
@@ -147,6 +151,10 @@ func advance(m: Dictionary,dt: float):
 		radio.advance(robot)
 		mentor.advance(dt)
 		lesson.advance()
+		if spawn=="push" and not pavilion.is_empty():
+			Cradle.advance_push(pavilion, robot, elapsed, dt)
+		elif not pavilion.is_empty():
+			pavilion["pusher"].visible = false
 	acoustics.advance(robot,car,dt)
 	route += absf(robot.speed)*dt
 	if robot.tick_bump>0.05 and not was_hit:
@@ -218,6 +226,12 @@ func update_cameras():
 		cam_at = Vector3(2.96,2.29,24.87)
 		cam_aim = Vector3(2,1.22,bench.Z)
 		map_at = Vector3(2,3.16,bench.Z)
+	elif spawn=="push":
+		zone = "push"
+		region = "push"
+		cam_at = robot.base.position + Vector3(2.35, 2.45, 2.35)
+		cam_aim = robot.base.position + Vector3(0., 0.82, 0.)
+		map_at = robot.base.position + Vector3(0., 6.5, 0.1)
 	elif zone=="cradle":
 		cam_at = Cradle.ORIGIN + Vector3(-1.85, 4.45, 5.45)
 		cam_aim = Vector3(Cradle.LANE_X + 0.35, 0.85, 0.95)
@@ -332,6 +346,7 @@ func snapshot() -> Dictionary:
 	elif not pavilion.is_empty():
 		state["cradle"] = Cradle.cradle_geometry(pavilion, robot.base.position)
 		state["tilt"] = Cradle.tilt_geometry(bodies.find(pavilion["book"]), pavilion["book"])
+		state["push"] = {"active": bool(pavilion["push_active"]), "dir": pavilion["push_dir"]}
 	return state
 
 func restore(s: Dictionary) -> bool:

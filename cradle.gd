@@ -31,6 +31,10 @@ const SHELF_Y := 0.78
 const BOOK_POS := Vector3(26.15, 1.00, 0.69)
 const BOOK_SIZE := Vector3(0.13, 0.34, 0.22)
 
+const PUSH_START := Vector3(24.5, 0., 5.25)
+const PUSH_YAW := PI            # faces +Z onto the open avenue & park
+const PUSH_HEAD := -0.18
+
 
 static func _sliding_panel(f, hinge: Vector3, paint: String, stripe: String, inner_sign: float) -> RigidBody3D:
 	# Light swinging curtain-door pivoted on its outer vertical hinge (`hinge`).
@@ -132,7 +136,47 @@ static func build_pavilion(town) -> Dictionary:
 	f.box(f, Vector3(LANE_X, 1.18, 4.05), Vector3(0.28, 1.35, 0.12), "f4b83b")
 	var ball: RigidBody3D = f.toy(Vector3(LANE_X, 0.10, 3.20), 0.19, "ff270d", "ball", true)
 	var book := _build_book_station(f)
-	return {"panels": [p1_l, p1_r, p2_l, p2_r], "ball": ball, "book": book}
+	# Visible bright striped soft-bumper sled for `spawn == "push"` (hidden in other spawns).
+	var pusher := Node3D.new()
+	pusher.visible = false
+	f.add_child(pusher)
+	f.box(pusher, Vector3(0., 0.62, 0.), Vector3(0.36, 0.32, 0.22), "f4b83b")
+	f.box(pusher, Vector3(0., 0.62, -0.115), Vector3(0.32, 0.14, 0.01), "233d54")
+	f.box(pusher, Vector3(0., 0.30, 0.), Vector3(0.14, 0.56, 0.14), "cc3328")
+	return {"panels": [p1_l, p1_r, p2_l, p2_r], "ball": ball, "book": book, "pusher": pusher, "push_active": false, "push_dir": [0., 0.]}
+
+
+static func advance_push(pav: Dictionary, robot, elapsed: float, dt: float) -> void:
+	# Every 4.2 s, visibly glide in from front -> right -> left, gently shove the robot
+	# for 0.55 s (real displacement + bump + speed/spin), then retreat so its free reaction is visible.
+	var pusher: Node3D = pav["pusher"]
+	pusher.visible = true
+	var cycle := 4.2
+	var idx := int(floor(elapsed / cycle))
+	var phase := fmod(elapsed, cycle)
+	var angles := [0.0, 1.15, -1.15]   # relative to robot's facing (-Z in robot frame): front, right, left
+	var rel: float = angles[idx % angles.size()]
+	var forward: Vector3 = -robot.base.basis.z
+	var approach := forward.rotated(Vector3.UP, rel).normalized()
+	var dist := 1.85
+	var pushing := false
+	if phase < 1.0:
+		dist = lerpf(1.85, 0.38, phase / 1.0)
+	elif phase < 1.55:
+		dist = 0.35
+		pushing = true
+		var shove_dir := -approach
+		var step := shove_dir * 0.62 * dt
+		robot.base.move_and_collide(step)
+		robot.speed = shove_dir.dot(forward) * 0.62
+		robot.spin = clampf(rel * 0.55, -0.8, 0.8)
+		robot.impact(0.45)
+	elif phase < 2.25:
+		dist = lerpf(0.35, 1.85, (phase - 1.55) / 0.70)
+	pusher.position = robot.base.position + approach * dist
+	pusher.look_at(robot.base.position + Vector3(0., 0.0, 0.), Vector3.UP)
+	pav["push_active"] = pushing
+	pav["push_dir"] = [approach.x, approach.z]
 
 
 static func _gate_gap(left_p: RigidBody3D, right_p: RigidBody3D) -> float:
