@@ -14,12 +14,13 @@ var tick_bump := 0.
 var speed := 0.
 var spin := 0.
 # At the lower stop the optical axis grazes the rim of the neck.
-# Natural human-like resting head tilt: slightly downward (-12 deg), upper stop +14 deg (no ceiling staring).
+# Natural human-like resting head tilt (-15 deg), slow stabilized pitch,
+# and real gravity resistance when lifting the chin up.
 const MIN_TILT := -atan2(1.36 - 1.20, 0.125)
 const MAX_TILT := 0.25
-const REST_TILT := -0.21
+const REST_TILT := -0.26
 const RESPONSE_S := .2
-var rates := [0.,0.,1.6/1.4,2.2/(MAX_TILT-MIN_TILT)]
+var rates := [0.,0.,1.6/1.4,0.75/(MAX_TILT-MIN_TILT)]
 var intent: Array = []
 var motor_speed: Array = []
 var before: Array = []
@@ -126,9 +127,11 @@ func regulate(dt: float, transmission: Array = []) -> Array:
 		if rate > 0. and effort_mode:
 			# q' = rate*v. Full excitation balances the spring at the
 			# furthest stop. Critical damping in physical seconds.
+			# Lifting the head upward (port 3, u > 0) works against gravity.
+			var eff_u := u * 0.35 if i == 3 and u > 0. else u
 			var travel := 1. + absf(rest[i])
 			var frequency := sqrt(omega * rate / travel)
-			acceleration = omega * (u-(q[i]-rest[i])/travel) - 2.*frequency*v
+			acceleration = omega * (eff_u-(q[i]-rest[i])/travel) - 2.*frequency*v
 		elif rate > 0. and not velocity_mode:
 			acceleration = omega * (omega * (u-q[i]) / rate - 2. * v)
 		motor_speed[i] = clampf(v + clampf(acceleration,-omega,omega)*dt,-1.,1.)
