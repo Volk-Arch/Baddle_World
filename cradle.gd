@@ -1,128 +1,88 @@
 extends RefCounted
-## Early-development arenas outside the city (metres):
-##   - `cradle`: narrow training corridor with two pairs of light sliding walls
-##     directly within arm reach (high-density touch + load + retinal feedback).
-##   - `tilt`: upright book on a neutral horizontal hinge right between both palms.
+## Open city pavilion ("06 • КОЛЫБЕЛЬ") sitting right on the main avenue:
+##   - Left wing (`cradle`): wide 2.60 m corridor with two pairs of light sliding
+##     curtain-panels (max clear opening 1.36 m, >2.6x robot width) leading out
+##     through a wide-open doorway directly onto the sunlit city avenue.
+##   - Right wing (`tilt`): shelf with a neutrally balanced hinged book directly
+##     between both palms for wave-interference / Zeigarnik straightening.
 
-const CRADLE_ORIGIN := Vector3(45., 0., 90.)
-const CRADLE_TILT := -0.36
-const CORRIDOR_W := 1.70
-const CORRIDOR_H := 2.60
-const CORRIDOR_L := 6.20
-const GATE1_Z := -0.58
-const GATE2_Z := -2.15
-const PANEL_W := 0.56
+const ORIGIN := Vector3(24.5, 0., 1.4)
+const PAV_W := 6.0
+const PAV_D := 6.0
+const PAV_H := 2.9
+
+const LANE_X := 23.15
+const CRADLE_START := Vector3(LANE_X, 0., -0.95)
+const CRADLE_YAW := PI          # faces +Z: through Gate 1 -> Gate 2 -> open avenue
+const CRADLE_TILT := -0.30
+const CORRIDOR_W := 2.60
+const GATE1_Z := -0.35
+const GATE2_Z := 1.45
+const PANEL_W := 0.72
 const PANEL_H := 1.35
-const PANEL_D := 0.08
+const PANEL_D := 0.06
 const PANEL_Y := 0.86
-const PANEL_X0 := 0.34
+const PANEL_X0 := 0.44          # initial gap = 0.16 m; hinge at ±0.80 m -> 1.48 m clear opening!
 
-const TILT_ORIGIN := Vector3(65., 0., 90.)
+const TILT_START := Vector3(26.15, 0., 1.25)
+const TILT_YAW := 0.0           # faces -Z toward the shelf
 const TILT_HEAD := -0.38
 const SHELF_Y := 0.78
-const BOOK_POS := Vector3(0., 1.00, -0.56)
+const BOOK_POS := Vector3(26.15, 1.00, 0.69)
 const BOOK_SIZE := Vector3(0.13, 0.34, 0.22)
 
 
-static func _sliding_panel(f, p: Vector3, paint: String, stripe: String, inner_sign: float) -> RigidBody3D:
+static func _sliding_panel(f, hinge: Vector3, paint: String, stripe: String, inner_sign: float) -> RigidBody3D:
+	# Light swinging curtain-door pivoted on its outer vertical hinge (`hinge`).
+	# Both lateral palm sweeps AND gentle forward pushes swing it effortlessly open 0..95 deg!
 	var body := RigidBody3D.new()
 	body.set_meta("sound_material", "wood")
 	body.set_meta("toy_kind", "panel")
-	body.position = p
-	body.mass = 0.24
-	body.linear_damp = 1.8
-	body.angular_damp = 8.0
+	body.position = hinge
+	body.mass = 0.10
+	body.gravity_scale = 0.0
+	body.angular_damp = 1.8
 	body.continuous_cd = true
+	body.axis_lock_linear_x = true
 	body.axis_lock_linear_y = true
 	body.axis_lock_linear_z = true
 	body.axis_lock_angular_x = true
-	body.axis_lock_angular_y = true
 	body.axis_lock_angular_z = true
 	body.physics_material_override = PhysicsMaterial.new()
-	body.physics_material_override.friction = 0.15
-	body.physics_material_override.bounce = 0.15
+	body.physics_material_override.friction = 0.06
+	body.physics_material_override.bounce = 0.10
 	f.add_child(body)
+	var offset := Vector3(inner_sign * (PANEL_W * 0.5), 0., 0.)
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(PANEL_W, PANEL_H, PANEL_D)
-	f.collider(body, shape)
-	f.box(body, Vector3.ZERO, shape.size, paint)
-	# Protruding vertical handle near the inner slit so lateral palm sweeps slide the wall easily.
-	var hpos := Vector3(inner_sign * (PANEL_W * 0.5 - 0.08), 0.04, PANEL_D * 0.5 + 0.055)
+	f.collider(body, shape, offset)
+	f.box(body, offset, shape.size, paint)
+	# Slim vertical grip strip near the inner slit so palms catch it without snagging open hinges
+	var hpos := Vector3(inner_sign * (PANEL_W - 0.08), 0.04, -(PANEL_D * 0.5 + 0.018))
 	var hshape := BoxShape3D.new()
-	hshape.size = Vector3(0.065, 0.42, 0.11)
+	hshape.size = Vector3(0.045, 0.46, 0.035)
 	f.collider(body, hshape, hpos)
 	f.box(body, hpos, hshape.size, stripe)
-	for sx in [-0.18, 0.0, 0.18]:
-		f.box(body, Vector3(sx, 0., PANEL_D * 0.505), Vector3(0.055, PANEL_H * 0.92, 0.004), stripe)
-		f.box(body, Vector3(sx, 0., -PANEL_D * 0.505), Vector3(0.055, PANEL_H * 0.92, 0.004), stripe)
+	for sx in [-0.20, 0.0, 0.20]:
+		f.box(body, offset + Vector3(sx, 0., PANEL_D * 0.505), Vector3(0.055, PANEL_H * 0.92, 0.004), stripe)
+		f.box(body, offset + Vector3(sx, 0., -PANEL_D * 0.505), Vector3(0.055, PANEL_H * 0.92, 0.004), stripe)
 	return body
 
 
-static func build_cradle(town) -> Array[RigidBody3D]:
-	var f = town.f
-	town.env.fog_enabled = false
-	town.sun.rotation_degrees = Vector3(-72, 12, 0)
-	town.sun.directional_shadow_max_distance = 10.
-	town.fill.rotation_degrees = Vector3(-28, 175, 0)
-	var o := CRADLE_ORIGIN
-	var zc := -2.2
-	f.solid(o + Vector3(0., -0.06, zc), Vector3(CORRIDOR_W + 0.6, 0.12, CORRIDOR_L), "8c908b")
-	var ceil_m: MeshInstance3D = f.box(f, o + Vector3(0., CORRIDOR_H + 0.05, zc), Vector3(CORRIDOR_W + 0.6, 0.1, CORRIDOR_L), "eceae2")
-	ceil_m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for side in [-1., 1.]:
-		f.solid(o + Vector3(side * (CORRIDOR_W * 0.5 + 0.05), CORRIDOR_H * 0.5, zc), Vector3(0.10, CORRIDOR_H, CORRIDOR_L), "d9d6ce")
-		for mz in [-0.2, -1.2, -2.6, -3.8]:
-			f.box(f, o + Vector3(side * (CORRIDOR_W * 0.5 - 0.004), 1.15, mz), Vector3(0.008, 1.8, 0.09), "99a4ad")
-	f.solid(o + Vector3(0., CORRIDOR_H * 0.5, 0.85), Vector3(CORRIDOR_W + 0.4, CORRIDOR_H, 0.10), "d9d6ce")
-	f.solid(o + Vector3(0., CORRIDOR_H * 0.5, -5.25), Vector3(CORRIDOR_W + 0.4, CORRIDOR_H, 0.10), "d9d6ce")
-	for gz in [GATE1_Z, GATE2_Z]:
-		f.solid(o + Vector3(0., 0.03, gz), Vector3(CORRIDOR_W, 0.06, 0.12), "6b655c")
-		f.solid(o + Vector3(0., 1.78, gz), Vector3(CORRIDOR_W, 0.10, 0.12), "6b655c")
-	var p1_l := _sliding_panel(f, o + Vector3(-PANEL_X0, PANEL_Y, GATE1_Z), "d66048", "fff2d6", 1.0)
-	var p1_r := _sliding_panel(f, o + Vector3(PANEL_X0, PANEL_Y, GATE1_Z), "e0823d", "fff2d6", -1.0)
-	var p2_l := _sliding_panel(f, o + Vector3(-PANEL_X0, PANEL_Y, GATE2_Z), "277e84", "ffe7a0", 1.0)
-	var p2_r := _sliding_panel(f, o + Vector3(PANEL_X0, PANEL_Y, GATE2_Z), "2e9478", "ffe7a0", -1.0)
-	f.solid(o + Vector3(0., 0.45, -3.75), Vector3(0.42, 0.90, 0.42), "c49b6c")
-	f.box(f, o + Vector3(0., 1.32, -4.45), Vector3(0.32, 1.50, 0.12), "f4b83b")
-	var ball: RigidBody3D = f.toy(o + Vector3(0., 0.99, -3.75), 0.17, "ff270d", "ball", true)
-	return [p1_l, p1_r, p2_l, p2_r, ball]
-
-
-static func cradle_geometry(panels: Array[RigidBody3D], robot_pos: Vector3) -> Dictionary:
-	return {
-		"origin": [CRADLE_ORIGIN.x, CRADLE_ORIGIN.y, CRADLE_ORIGIN.z],
-		"gate1_gap": maxf(0., (panels[1].position.x - panels[0].position.x) - PANEL_W),
-		"gate2_gap": maxf(0., (panels[3].position.x - panels[2].position.x) - PANEL_W),
-		"gate1_x": [panels[0].position.x - CRADLE_ORIGIN.x, panels[1].position.x - CRADLE_ORIGIN.x],
-		"gate2_x": [panels[2].position.x - CRADLE_ORIGIN.x, panels[3].position.x - CRADLE_ORIGIN.x],
-		"progress_z": CRADLE_ORIGIN.z - robot_pos.z,
-	}
-
-
-static func build_tilt(town) -> RigidBody3D:
-	var f = town.f
-	town.env.fog_enabled = false
-	town.sun.rotation_degrees = Vector3(-74, 8, 0)
-	town.sun.directional_shadow_max_distance = 7.
-	town.fill.rotation_degrees = Vector3(-28, 180, 0)
-	var o := TILT_ORIGIN
-	f.solid(o - Vector3.UP * 0.06, Vector3(5.0, 0.12, 5.0), "868987")
-	var ceil_m: MeshInstance3D = f.box(f, o + Vector3.UP * 3.2, Vector3(5.0, 0.1, 5.0), "e6e4dc")
-	ceil_m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for side in [-1., 1.]:
-		f.solid(o + Vector3(2.45 * side, 1.6, 0.), Vector3(0.1, 3.2, 5.0), "dcdcd6")
-		f.solid(o + Vector3(0., 1.6, 2.45 * side), Vector3(5.0, 3.2, 0.1), "dcdcd6")
-	f.solid(o + Vector3(0., SHELF_Y - 0.03, -0.58), Vector3(0.95, 0.06, 0.36), "c19b70")
+static func _build_book_station(f) -> RigidBody3D:
+	var sx := BOOK_POS.x
+	var sz := BOOK_POS.z
+	f.solid(Vector3(sx, SHELF_Y - 0.03, sz - 0.02), Vector3(0.95, 0.06, 0.36), "c19b70")
 	for lx in [-0.40, 0.40]:
-		f.solid(o + Vector3(lx, (SHELF_Y - 0.06) * 0.5, -0.58), Vector3(0.055, SHELF_Y - 0.06, 0.055), "635c54")
-	f.solid(o + Vector3(0., SHELF_Y + 0.30, -0.78), Vector3(0.95, 0.62, 0.04), "e4e1d8")
-	f.box(f, o + Vector3(0., SHELF_Y + 0.30, -0.758), Vector3(0.03, 0.56, 0.004), "445668")
-	for sx in [-1., 1.]:
-		f.solid(o + Vector3(sx * 0.21, SHELF_Y + 0.04, -0.56), Vector3(0.04, 0.08, 0.20), "6b655c")
+		f.solid(Vector3(sx + lx, (SHELF_Y - 0.06) * 0.5, sz - 0.02), Vector3(0.055, SHELF_Y - 0.06, 0.055), "635c54")
+	f.solid(Vector3(sx, SHELF_Y + 0.30, sz - 0.22), Vector3(0.95, 0.62, 0.04), "e4e1d8")
+	f.box(f, Vector3(sx, SHELF_Y + 0.30, sz - 0.198), Vector3(0.03, 0.56, 0.004), "445668")
+	for dx in [-1., 1.]:
+		f.solid(Vector3(sx + dx * 0.21, SHELF_Y + 0.04, sz), Vector3(0.04, 0.08, 0.20), "6b655c")
 	var book := RigidBody3D.new()
 	book.set_meta("sound_material", "wood")
 	book.set_meta("toy_kind", "book")
-	book.position = o + BOOK_POS
+	book.position = BOOK_POS
 	book.mass = 0.22
 	book.gravity_scale = 0.0
 	book.angular_damp = 4.2
@@ -145,10 +105,58 @@ static func build_tilt(town) -> RigidBody3D:
 	return book
 
 
+static func build_pavilion(town) -> Dictionary:
+	var f = town.f
+	var o := ORIGIN
+	town.b(o.x, -0.004, o.z, PAV_W, 0.014, PAV_D, "dfd5c1")
+	town.b(o.x, -0.006, o.z + PAV_D * 0.5 + 1.2, 4.4, 0.012, 2.4, "c9bea6")
+	town.roof(o + Vector3(0., PAV_H + 0.14, 0.), Vector3(PAV_W + 0.4, 0.22, PAV_D + 0.4), town.TEAL)
+	town.roof(Vector3(o.x, PAV_H - 0.16, o.z + PAV_D * 0.5 + 0.05), Vector3(PAV_W, 0.52, 0.16), town.TEAL)
+	var sign_lbl: Label3D = town.label_at(Vector3(o.x, PAV_H - 0.16, o.z + PAV_D * 0.5 + 0.15), "06   •   КОЛЫБЕЛЬ", 0.40)
+	sign_lbl.layers = town.ROOFS
+	f.solid(o + Vector3(0., PAV_H * 0.5, -PAV_D * 0.5), Vector3(PAV_W, PAV_H, 0.12), "e6e2d8")
+	f.solid(o + Vector3(-PAV_W * 0.5, PAV_H * 0.5, 0.), Vector3(0.12, PAV_H, PAV_D), "e6e2d8")
+	f.solid(o + Vector3(PAV_W * 0.5, PAV_H * 0.5, 0.), Vector3(0.12, PAV_H, PAV_D), "e6e2d8")
+	var div_x := LANE_X + CORRIDOR_W * 0.5 + 0.05
+	f.solid(Vector3(div_x, PAV_H * 0.5, o.z - 0.7), Vector3(0.10, PAV_H, 4.4), "dcd8ce")
+	for side in [-1., 1.]:
+		for mz in [-0.8, 0.5, 2.2]:
+			f.box(f, Vector3(LANE_X + side * (CORRIDOR_W * 0.5 - 0.01), 1.15, mz), Vector3(0.012, 1.8, 0.10), "99a4ad")
+	for gz in [GATE1_Z, GATE2_Z]:
+		f.solid(Vector3(LANE_X, 1.76, gz), Vector3(CORRIDOR_W, 0.10, 0.12), "6b655c")
+	var hinge_x := PANEL_X0 + PANEL_W * 0.5
+	var p1_l := _sliding_panel(f, Vector3(LANE_X - hinge_x, PANEL_Y, GATE1_Z), "d66048", "fff2d6", 1.0)
+	var p1_r := _sliding_panel(f, Vector3(LANE_X + hinge_x, PANEL_Y, GATE1_Z), "e0823d", "fff2d6", -1.0)
+	var p2_l := _sliding_panel(f, Vector3(LANE_X - hinge_x, PANEL_Y, GATE2_Z), "277e84", "ffe7a0", 1.0)
+	var p2_r := _sliding_panel(f, Vector3(LANE_X + hinge_x, PANEL_Y, GATE2_Z), "2e9478", "ffe7a0", -1.0)
+	f.box(f, Vector3(LANE_X, 1.18, 4.05), Vector3(0.28, 1.35, 0.12), "f4b83b")
+	var ball: RigidBody3D = f.toy(Vector3(LANE_X, 0.10, 3.20), 0.19, "ff270d", "ball", true)
+	var book := _build_book_station(f)
+	return {"panels": [p1_l, p1_r, p2_l, p2_r], "ball": ball, "book": book}
+
+
+static func _gate_gap(left_p: RigidBody3D, right_p: RigidBody3D) -> float:
+	var tip_l := left_p.to_global(Vector3(PANEL_W, 0., 0.)).x
+	var tip_r := right_p.to_global(Vector3(-PANEL_W, 0., 0.)).x
+	return maxf(0., tip_r - tip_l)
+
+
+static func cradle_geometry(pav: Dictionary, robot_pos: Vector3) -> Dictionary:
+	var panels: Array = pav["panels"]
+	return {
+		"origin": [CRADLE_START.x, CRADLE_START.y, CRADLE_START.z],
+		"gate1_gap": _gate_gap(panels[0], panels[1]),
+		"gate2_gap": _gate_gap(panels[2], panels[3]),
+		"gate1_deg": [rad_to_deg(panels[0].rotation.y), rad_to_deg(panels[1].rotation.y)],
+		"gate2_deg": [rad_to_deg(panels[2].rotation.y), rad_to_deg(panels[3].rotation.y)],
+		"progress_z": robot_pos.z - CRADLE_START.z,
+	}
+
+
 static func tilt_geometry(index: int, book: RigidBody3D) -> Dictionary:
 	return {
 		"book": index,
-		"origin": [TILT_ORIGIN.x, TILT_ORIGIN.y, TILT_ORIGIN.z],
+		"origin": [TILT_START.x, TILT_START.y, TILT_START.z],
 		"angle_rad": book.rotation.z,
 		"angle_deg": rad_to_deg(book.rotation.z),
 	}
