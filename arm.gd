@@ -117,9 +117,12 @@ func update_visual():
 func opening() -> float:
 	return lerpf(OPEN,CLOSED,closure)
 
+func coordinates(local: Vector3, closed: float) -> Array:
+	var p := (local-centre)/span
+	return [p.x,p.y,-p.z,2.*closed-1.]
+
 func equilibrium() -> Array:
-	var p := (base.to_local(hand.position)-centre)/span
-	return [p.x,p.y,-p.z,2.*closure-1.]
+	return coordinates(base.to_local(hand.position),closure)
 
 func senses(instant: bool) -> Array:
 	var local := base.to_local(hand.position)

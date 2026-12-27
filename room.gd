@@ -187,6 +187,15 @@ func poll_controller():
 	if packet.has("display"):
 		life.computer.receive(packet.display)
 	if packet.has("intent") and not robot.intent.is_empty():
+		# Wall-clock pacing only. Physics, PCM, clocks and joint rates keep
+		# the same 1/60 simulated second even on a slower host.
+		if continuous and packet.has("wall_hz"):
+			var hz = packet.wall_hz
+			if not (hz is float or hz is int) or hz < 1 or hz > 60 or int(hz) != hz:
+				get_tree().quit(2)
+				return
+			Engine.physics_ticks_per_second = int(hz)
+			Engine.time_scale = hz / 60.
 		var goal = packet.intent
 		if goal != null:
 			if not valid_row(goal):
@@ -227,9 +236,13 @@ func start_servo(packet: Dictionary) -> bool:
 	var servo: Dictionary = saved.get("servo",{})
 	var previous = servo.get("velocity",false)
 	var requested = packet.get("velocity",previous)
+	var old_effort = servo.get("effort",false)
+	var effort = packet.get("effort",old_effort)
 	if not previous is bool or not requested is bool:
 		return false
-	var neutral := robot.ports.map(func(_port): return 0.) if requested else robot.equilibrium().map(func(x): return clampf(x,-1.,1.))
+	if not old_effort is bool or not effort is bool or (old_effort and previous) or (effort and requested):
+		return false
+	var neutral := robot.ports.map(func(_port): return 0.) if requested or effort else robot.equilibrium().map(func(x): return clampf(x,-1.,1.))
 	var initial = servo.get("intent",neutral)
 	var speed = servo.get("speed",motors.values())
 	if robot.arms.size()==2 and saved.get("arms",1)==1 and servo:
@@ -240,9 +253,10 @@ func start_servo(packet: Dictionary) -> bool:
 		return false
 	# Preserve inertia and the two base speeds on a change of units.
 	# Never turn a saved joint angle into a sustained velocity.
-	if previous != requested:
+	if previous != requested or old_effort != effort:
 		initial = initial.slice(0,2) + neutral.slice(2)
 	robot.velocity_mode = requested
+	robot.effort_mode = effort
 	robot.intent = initial
 	robot.motor_speed = speed.duplicate()
 	return true
@@ -280,9 +294,12 @@ func _physics_process(dt):
 		if manual:
 			manual.listen()
 	elif awaiting_frame or continuous:
-		var row: Array = robot.regulate(dt) if stroke.is_empty() else stroke[pulse % stroke.size()]
+		var speed: Array = robot.regulate(dt,transmission) if stroke.is_empty() else stroke[pulse % stroke.size()]
+		# Copy the active current before loading the joint. A falling arm
+		# cannot teach MM that the controller ordered a downward movement.
+		var row: Array = robot.intent if robot.effort_mode else speed
 		for i in robot.ports.size():
-			motors[robot.ports[i]] = row[i] if transmission.is_empty() else row[i]*transmission[i]
+			motors[robot.ports[i]] = speed[i] if transmission.is_empty() or robot.effort_mode else speed[i]*transmission[i]
 		executed.append(row)
 		life.advance(motors,dt)
 		if stroke.is_empty():
@@ -319,10 +336,13 @@ func capture():
 	var pcm := audio
 	var trace := history
 	var state: Dictionary = life.snapshot()
+	if continuous:
+		state["wall_hz"] = Engine.physics_ticks_per_second
 	if stroke.is_empty():
 		if record_history and not accumulated.has("previous_ticks"):
 			accumulated.previous_ticks = accumulated.ticks
-		state["servo"] = {"velocity":robot.velocity_mode,"intent":robot.intent.duplicate(),"speed":robot.motor_speed.duplicate(),
+		state["servo"] = {"velocity":robot.velocity_mode,"effort":robot.effort_mode,
+			"intent":robot.intent.duplicate(),"speed":robot.motor_speed.duplicate(),
 			"stroke":executed.duplicate(),"integral":accumulated}
 	executed.clear()
 	begin_interval()

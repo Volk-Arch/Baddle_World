@@ -19,6 +19,8 @@ var rates := [0.,0.,1.6/1.4,2.2/(.65-MIN_TILT)]
 var intent: Array = []
 var motor_speed: Array = []
 var velocity_mode := false
+var effort_mode := false
+var rest: Array = []
 
 func build(f,count := 2):
 	base.position = Vector3(0,0,0.99)
@@ -56,6 +58,13 @@ func configure(f,count: int):
 		arm.build(f,self,1. if arm==right else -1.,count==2)
 		rates.append_array([Arm.RATE/arm.span.x,Arm.RATE/arm.span.y,Arm.RATE/arm.span.z,6.])
 
+	# Zero strain of the supported head and of the links hanging from
+	# each shoulder, subject to the same end stops as a moving wrist.
+	rest = [0.,0.,0.,pitch_coordinate(0.)]
+	for arm in arms:
+		var palm := arm.bounded(arm.shoulder + Vector3.DOWN * Arm.LIMIT)
+		rest.append_array(arm.coordinates(palm,0.))
+
 	if count==2:
 		# Jolt sees each kinematic body at the preceding physics tick. Resolve
 		# this pair together so both can move during the same interval.
@@ -83,24 +92,35 @@ func impact(amount: float):
 	tick_bump = maxf(tick_bump,amount)
 	bump = maxf(bump,amount)
 
+func pitch_coordinate(angle: float) -> float:
+	return 2.*inverse_lerp(MIN_TILT,.65,angle)-1.
+
 func equilibrium() -> Array:
-	var q := [0.,0.,-head.rotation.y/1.4,2.*inverse_lerp(MIN_TILT,.65,head.rotation.x)-1.]
+	var q := [0.,0.,-head.rotation.y/1.4,pitch_coordinate(head.rotation.x)]
 	for arm in arms:
 		q.append_array(arm.equilibrium())
 	return q
 
-func regulate(dt: float) -> Array:
-	# MM drives every shaft in the same speed units as its efferent copy.
-	# Position clients keep the joint spring. Both modes observe the same
-	# acceleration, speed and mechanical limits on each physics tick.
+func regulate(dt: float, transmission: Array = []) -> Array:
+	# With an active current, only the transmitted excitation does work.
+	# The spring, dissipation and inertia remain even with a disconnected lead.
 	var q := [] if velocity_mode else equilibrium()
 	var omega := 1. / RESPONSE_S
 	for i in ports.size():
 		var rate: float = rates[i]
 		var v: float = motor_speed[i]
-		var acceleration: float = omega * (intent[i]-v)
-		if not velocity_mode and rate > 0.:
-			acceleration = omega * (omega * (intent[i]-q[i]) / rate - 2. * v)
+		var u: float = intent[i]
+		if effort_mode and not transmission.is_empty():
+			u *= transmission[i]
+		var acceleration := omega * (u-v)
+		if rate > 0. and effort_mode:
+			# q' = rate*v. Full excitation balances the spring at the
+			# furthest stop. Critical damping in physical seconds.
+			var travel := 1. + absf(rest[i])
+			var frequency := sqrt(omega * rate / travel)
+			acceleration = omega * (u-(q[i]-rest[i])/travel) - 2.*frequency*v
+		elif rate > 0. and not velocity_mode:
+			acceleration = omega * (omega * (u-q[i]) / rate - 2. * v)
 		motor_speed[i] = clampf(v + clampf(acceleration,-omega,omega)*dt,-1.,1.)
 	return motor_speed.duplicate()
 
