@@ -28,6 +28,7 @@ var executed: Array = []
 var accumulated := {}
 var audio := PackedByteArray()
 var record_history := false
+var record_loads := false
 var history := PackedFloat32Array()
 var transmission: Array = []
 var sequence := 0
@@ -255,6 +256,13 @@ func start_servo(packet: Dictionary) -> bool:
 	# Never turn a saved joint angle into a sustained velocity.
 	if previous != requested or old_effort != effort:
 		initial = initial.slice(0,2) + neutral.slice(2)
+	if packet.has("loads"):
+		var version = packet.loads
+		if not record_history or robot.arms.size()!=2 or not effort:
+			return false
+		if typeof(version) not in [TYPE_FLOAT,TYPE_INT] or version!=1:
+			return false
+		record_loads = true
 	robot.velocity_mode = requested
 	robot.effort_mode = effort
 	robot.intent = initial
@@ -274,6 +282,8 @@ func begin_interval():
 	pull.resize(robot.ports.size())
 	pull.fill(0.0)
 	accumulated = {"ticks":0,"pull":pull,"spin":0.,"speed":0.}
+	if record_loads:
+		accumulated.loads = 1
 	audio = PackedByteArray()
 	history = PackedFloat32Array()
 	robot.begin()
@@ -307,6 +317,12 @@ func _physics_process(dt):
 				# One tick = all regulator outputs followed by all instantaneous senses.
 				history.append_array(PackedFloat32Array(row))
 				history.append_array(PackedFloat32Array(robot.senses(true)))
+				if record_loads:
+					var loads: Array = robot.loads()
+					if loads.size()!=30:
+						get_tree().quit(2)
+						return
+					history.append_array(PackedFloat32Array(loads))
 			accumulated.ticks += 1
 			for i in row.size():
 				accumulated.pull[i] += row[i]
@@ -358,7 +374,7 @@ func capture():
 		chunks.append(image.get_data() if i < 2 else image.save_jpg_to_buffer(0.86))
 	chunks.append(pcm)
 	if not trace.is_empty():
-		# Unprefixed float32 tail after PCM. Length = integral.ticks * 18 * 4 bytes.
+		# Float32 per tick after PCM: drive, encoders, then negotiated loads.
 		chunks.append(trace.to_byte_array())
 	var query: String = life.campus.request
 	if query.is_empty():

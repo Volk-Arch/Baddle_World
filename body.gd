@@ -1,6 +1,7 @@
 extends Node3D
 ## Mobile base, tilting binocular head and independently actuated arms.
 const Arm = preload("res://arm.gd")
+const Mechanics = preload("res://mechanics.gd")
 const PORTS := ["drive","turn","pan","tilt","slide","lift","reach","grip"]
 const LEFT := ["left_slide","left_lift","left_reach","left_grip"]
 var ports := PORTS.duplicate()
@@ -18,6 +19,9 @@ const RESPONSE_S := .2
 var rates := [0.,0.,1.6/1.4,2.2/(.65-MIN_TILT)]
 var intent: Array = []
 var motor_speed: Array = []
+var before: Array = []
+var delivered: Array = []
+var receptors: Array = []
 var velocity_mode := false
 var effort_mode := false
 var rest: Array = []
@@ -83,6 +87,7 @@ func begin():
 	bump = 0.
 
 func begin_tick():
+	receptors.clear()
 	for arm in arms:
 		arm.tick_contact = 0.
 		arm.touched = null
@@ -106,12 +111,15 @@ func regulate(dt: float, transmission: Array = []) -> Array:
 	# The spring, dissipation and inertia remain even with a disconnected lead.
 	var q := [] if velocity_mode else equilibrium()
 	var omega := 1. / RESPONSE_S
+	before = motor_speed.duplicate()
+	delivered = intent.duplicate()
 	for i in ports.size():
 		var rate: float = rates[i]
 		var v: float = motor_speed[i]
 		var u: float = intent[i]
 		if effort_mode and not transmission.is_empty():
 			u *= transmission[i]
+		delivered[i] = u
 		var acceleration := omega * (u-v)
 		if rate > 0. and effort_mode:
 			# q' = rate*v. Full excitation balances the spring at the
@@ -189,6 +197,9 @@ func brace(steps: Array[Vector3],old_base: Transform3D,dt: float) -> bool:
 	return true
 
 func move(m: Dictionary,dt: float):
+	if effort_mode and arms.size()==2:
+		Mechanics.new().step(self,m,dt)
+		return
 	var old_base := base.transform
 	var old_hands := []
 	for arm in arms:
@@ -237,6 +248,13 @@ func move(m: Dictionary,dt: float):
 		impact(absf(m.drive-speed))
 	for arm in arms:
 		arm.finish()
+
+func loads() -> Array:
+	if receptors.is_empty():
+		# No contact with the floor through these wheels when seated.
+		receptors.resize(30)
+		receptors.fill(0.)
+	return receptors
 
 func senses(instant := false) -> Array:
 	var row := [speed,spin/1.6,-head.rotation.y/1.4,head.rotation.x/1.32]

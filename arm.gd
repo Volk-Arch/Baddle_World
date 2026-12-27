@@ -40,6 +40,7 @@ var stops := Vector2.ZERO
 var contact := 0.
 var tick_contact := 0.
 var touched: Object
+var pad_force := Vector3.ZERO
 
 func build(f,robot,direction: float,hinge: bool):
 	base = robot.base
@@ -96,14 +97,17 @@ func align_link(node: Node3D,a: Vector3,b: Vector3):
 	node.position = (a+b)*.5
 	node.basis = Basis(Quaternion(Vector3.UP,(b-a).normalized()))
 
+func elbow_at(p: Vector3) -> Vector3:
+	var delta := p - shoulder
+	var axis := delta.normalized()
+	var pole := Vector3(side,-.76,0).slide(axis).normalized()
+	var along := (UPPER*UPPER-LOWER*LOWER+delta.length_squared())/(2.*delta.length())
+	return shoulder+axis*along+pole*sqrt(maxf(0.,UPPER*UPPER-along*along))
+
 func update_visual():
 	var p := base.to_local(hand.position)
 	if articulated:
-		var delta := p - shoulder
-		var axis := delta.normalized()
-		var pole := Vector3(side,-.76,0).slide(axis).normalized()
-		var along := (UPPER*UPPER-LOWER*LOWER+delta.length_squared())/(2.*delta.length())
-		elbow.position = shoulder+axis*along+pole*sqrt(maxf(0.,UPPER*UPPER-along*along))
+		elbow.position = elbow_at(p)
 		align_link(upper,shoulder,elbow.position)
 		align_link(lower,elbow.position,p)
 	else:
@@ -223,7 +227,8 @@ func pinch() -> float:
 			pressed = item
 			var inward := hand.global_basis.x*signf(edges.x-edges.y)
 			var force := clampf((far_edge-gap)*STIFFNESS-item.linear_velocity.dot(inward)*DAMPING,0.,MAX_FORCE)
-			item.apply_central_force(inward*force)
+			pad_force = -inward*force
+			item.apply_central_force(-pad_force)
 			press(force/MAX_FORCE)
 		return 0.
 	if not grasp:
@@ -234,6 +239,7 @@ func pinch() -> float:
 	return minf(MAX_FORCE,(near_edge-gap)*STIFFNESS)
 
 func finish():
+	pad_force = Vector3.ZERO
 	target = bounded(base.to_local(hand.position))
 	var force := MAX_FORCE
 	if articulated:
@@ -247,5 +253,6 @@ func finish():
 			release()
 		else:
 			press(force/MAX_FORCE if articulated else closure)
-			grasp.apply_central_force((gap*165.-grasp.linear_velocity*DAMPING).limit_length(force))
+			pad_force = -(gap*165.-grasp.linear_velocity*DAMPING).limit_length(force)
+			grasp.apply_central_force(-pad_force)
 	update_visual()

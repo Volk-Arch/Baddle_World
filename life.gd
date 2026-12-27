@@ -1,6 +1,7 @@
 extends Node3D
 ## The operator's state. Nothing here is passed into the sensory response.
 const Town = preload("res://town.gd")
+const Tables = preload("res://tables.gd")
 const Campus = preload("res://campus.gd")
 const Vehicle = preload("res://car.gd")
 const BLOCK_TICKS := 6
@@ -64,10 +65,25 @@ func place_robot(p: Vector3,angle: float,tilt: float):
 		arm.hand.position = robot.base.to_global(arm.target)
 		arm.update_visual()
 
+var table_ball: RigidBody3D
+
+func prepare_tables():
+	# Isolate the chamber's movable body and contact sounds from the city.
+	# Nothing is added to the prop list or old saves for any other spawn.
+	if not table_ball:
+		table_ball = Tables.build(town)
+		bodies.assign([table_ball])
+		acoustics.build(bodies)
+
 func start(at: String):
 	spawn = at
 	var level := ["objects","show","lesson","reading","walk"].find(at)+1
 	match at:
+		"tables":
+			prepare_tables()
+			for arm in robot.arms:
+				arm.target = arm.bounded(arm.shoulder + Vector3.DOWN * arm.LIMIT)
+			place_robot(Tables.ORIGIN,0,Tables.TILT)
 		"objects","show","reading": place_robot(Vector3(0,0,1.64),0,-0.17)
 		"lesson","walk": place_robot(Vector3(-1.16,0,2.54),-.085,-.11)
 		"outing","outing_quiet": place_robot(Vector3(-1.8,0,6.0),-1.92,-.09)
@@ -110,15 +126,16 @@ func advance(m: Dictionary,dt: float):
 	ticks += 1
 	robot.begin_tick()
 	car.step(robot,m,dt)
-	var elapsed := ticks/60.0
-	town.animate(robot.base.position,elapsed,dt)
-	car.headlights.visible = (car.driving or car.demonstrating) and town.light_level<0.48
-	campus.advance(robot,dt,elapsed,car.driving)
-	bench.advance()
-	computer.advance(robot)
-	radio.advance(robot)
-	mentor.advance(dt)
-	lesson.advance()
+	if spawn!="tables":
+		var elapsed := ticks/60.0
+		town.animate(robot.base.position,elapsed,dt)
+		car.headlights.visible = (car.driving or car.demonstrating) and town.light_level<0.48
+		campus.advance(robot,dt,elapsed,car.driving)
+		bench.advance()
+		computer.advance(robot)
+		radio.advance(robot)
+		mentor.advance(dt)
+		lesson.advance()
 	acoustics.advance(robot,car,dt)
 	route += absf(robot.speed)*dt
 	if robot.tick_bump>0.05 and not was_hit:
@@ -126,6 +143,13 @@ func advance(m: Dictionary,dt: float):
 	was_hit = robot.tick_bump>0.05
 
 func update_cameras():
+	if spawn=="tables":
+		zone = spawn
+		region = spawn
+		cam_at = Tables.ORIGIN+Vector3(1.45,2.50,-2.65)
+		cam_aim = Tables.ORIGIN+Vector3(0.,.82,-.51)
+		map_at = Tables.ORIGIN+Vector3(0.,3.35,-.48)
+		return
 	var p: Vector3 = robot.base.position
 	var cell := Vector2i(roundi(p.x/10),roundi(p.z/10))
 	var center := Vector3(cell.x*10,0,cell.y*10)
@@ -193,7 +217,14 @@ func camera(cam: Camera3D,top: bool):
 	cam.cull_mask = 1
 	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 	cam.position = map_at if top else cam_at
-	if region=="promenade":
+	if zone=="tables":
+		if top:
+			cam.set_orthogonal(2.3,.03,100.)
+			cam.rotation = Vector3(-PI/2,0,0)
+		else:
+			cam.fov = 42.
+			cam.look_at(cam_aim)
+	elif region=="promenade":
 		cam.fov = 51. if top else 49.
 		cam.look_at(Vector3(3.45,.45,7.84) if top else cam_aim)
 	elif zone=="home" and mentor.enabled:
@@ -224,11 +255,12 @@ func mix_tick():
 	pcm.fill(0)
 	var listener: Vector3 = robot.head.global_position
 	acoustics.mix(pcm,listener)
-	radio.mix(pcm,listener)
-	campus.mix(pcm,listener)
-	computer.mix(pcm,listener)
-	car.mix(pcm,listener)
-	lesson.mix(pcm,listener)
+	if spawn!="tables":
+		radio.mix(pcm,listener)
+		campus.mix(pcm,listener)
+		computer.mix(pcm,listener)
+		car.mix(pcm,listener)
+		lesson.mix(pcm,listener)
 	audio_block.append_array(pcm)
 
 func sound() -> PackedByteArray:
@@ -266,9 +298,13 @@ func snapshot() -> Dictionary:
 		state[key+"grip"] = arm.closure
 		state[key+"held"] = bodies.find(arm.grasp)
 		state[key+"offset"] = vec(arm.offset)
+	if spawn=="tables":
+		state["tables"] = Tables.geometry(bodies.find(table_ball))
 	return state
 
 func restore(s: Dictionary) -> bool:
+	if s.get("spawn")=="tables":
+		prepare_tables()
 	if s.get("version")!=1 or s.props.size() not in [bodies.size(),bodies.size()-bench.parts.size()]:
 		return false
 	ticks = int(s.ticks)
@@ -349,7 +385,8 @@ func restore(s: Dictionary) -> bool:
 	campus.tare = int(s.tare)
 	campus.scale_down = s.zero
 	town.open = s.door
-	town.light_level = -1
-	town.animate(robot.base.position,ticks/60.0,0)
+	if spawn!="tables":
+		town.light_level = -1
+		town.animate(robot.base.position,ticks/60.0,0)
 	update_cameras()
 	return true

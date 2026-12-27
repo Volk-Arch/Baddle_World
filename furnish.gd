@@ -53,7 +53,7 @@ func solid(p: Vector3, size: Vector3, paint: String):
 	collider(fixed, b)
 	box(fixed, Vector3.ZERO, size, paint)
 
-func toy(p: Vector3, size: float, paint: String, kind: String):
+func toy(p: Vector3, size: float, paint: String, kind: String, striped := true):
 	var body := RigidBody3D.new()
 	body.set_meta("sound_material", {"ball":"rubber", "cylinder":"metal"}.get(kind,"wood"))
 	body.set_meta("toy_kind",kind)
@@ -70,8 +70,9 @@ func toy(p: Vector3, size: float, paint: String, kind: String):
 			body.physics_material_override.bounce = 0.5
 			collider(body, s)
 			orb(body, Vector3.ZERO, s.radius, paint)
-			var stripe := tube(body, Vector3.ZERO, s.radius * 1.003, 0.014, "fff0cb")
-			stripe.rotation.z = 0.45
+			if striped:
+				var stripe := tube(body, Vector3.ZERO, s.radius * 1.003, 0.014, "fff0cb")
+				stripe.rotation.z = 0.45
 		"cylinder":
 			var c := CylinderShape3D.new()
 			c.radius = size / 2
