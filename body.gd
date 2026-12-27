@@ -65,10 +65,10 @@ func configure(f,count: int):
 		arm.build(f,self,1. if arm==right else -1.,count==2)
 		rates.append_array([Arm.RATE/arm.span.x,Arm.RATE/arm.span.y,Arm.RATE/arm.span.z,6.])
 
-	# Zero strain of the supported head (natural slight downward rest) and hanging arms.
+	# Zero strain of the supported head (natural slight downward rest) and ready waist-level arms.
 	rest = [0.,0.,0.,pitch_coordinate(REST_TILT)]
 	for arm in arms:
-		var palm := arm.bounded(arm.shoulder + Vector3.DOWN * Arm.LIMIT)
+		var palm := arm.bounded(Vector3(arm.shoulder.x, 0.68, -0.42))
 		rest.append_array(arm.coordinates(palm,0.))
 
 	if count==2:
