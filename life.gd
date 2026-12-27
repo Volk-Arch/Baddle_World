@@ -2,6 +2,7 @@ extends Node3D
 ## The operator's state. Nothing here is passed into the sensory response.
 const Town = preload("res://town.gd")
 const Tables = preload("res://tables.gd")
+const Cradle = preload("res://cradle.gd")
 const Campus = preload("res://campus.gd")
 const Vehicle = preload("res://car.gd")
 const BLOCK_TICKS := 6
@@ -66,6 +67,11 @@ func place_robot(p: Vector3,angle: float,tilt: float):
 		arm.update_visual()
 
 var table_ball: RigidBody3D
+var cradle_bodies: Array[RigidBody3D] = []
+var tilt_book: RigidBody3D
+
+func is_arena() -> bool:
+	return spawn in ["tables", "cradle", "tilt"]
 
 func prepare_tables():
 	# Isolate the chamber's movable body and contact sounds from the city.
@@ -73,6 +79,18 @@ func prepare_tables():
 	if not table_ball:
 		table_ball = Tables.build(town)
 		bodies.assign([table_ball])
+		acoustics.build(bodies)
+
+func prepare_cradle():
+	if cradle_bodies.is_empty():
+		cradle_bodies = Cradle.build_cradle(town)
+		bodies.assign(cradle_bodies)
+		acoustics.build(bodies)
+
+func prepare_tilt():
+	if not tilt_book:
+		tilt_book = Cradle.build_tilt(town)
+		bodies.assign([tilt_book])
 		acoustics.build(bodies)
 
 func start(at: String):
@@ -84,6 +102,16 @@ func start(at: String):
 			for arm in robot.arms:
 				arm.target = arm.bounded(arm.shoulder + Vector3.DOWN * arm.LIMIT)
 			place_robot(Tables.ORIGIN,0,Tables.TILT)
+		"cradle":
+			prepare_cradle()
+			for arm in robot.arms:
+				arm.target = arm.bounded(Vector3(0.24 * arm.side, 0.88, -0.44))
+			place_robot(Cradle.CRADLE_ORIGIN,0,Cradle.CRADLE_TILT)
+		"tilt":
+			prepare_tilt()
+			for arm in robot.arms:
+				arm.target = arm.bounded(Vector3(0.25 * arm.side, 0.94, -0.52))
+			place_robot(Cradle.TILT_ORIGIN,0,Cradle.TILT_HEAD)
 		"objects","show","reading": place_robot(Vector3(0,0,1.64),0,-0.17)
 		"lesson","walk": place_robot(Vector3(-1.16,0,2.54),-.085,-.11)
 		"outing","outing_quiet": place_robot(Vector3(-1.8,0,6.0),-1.92,-.09)
@@ -126,7 +154,7 @@ func advance(m: Dictionary,dt: float):
 	ticks += 1
 	robot.begin_tick()
 	car.step(robot,m,dt)
-	if spawn!="tables":
+	if not is_arena():
 		var elapsed := ticks/60.0
 		town.animate(robot.base.position,elapsed,dt)
 		car.headlights.visible = (car.driving or car.demonstrating) and town.light_level<0.48
@@ -149,6 +177,20 @@ func update_cameras():
 		cam_at = Tables.ORIGIN+Vector3(1.45,2.50,-2.65)
 		cam_aim = Tables.ORIGIN+Vector3(0.,.82,-.51)
 		map_at = Tables.ORIGIN+Vector3(0.,3.35,-.48)
+		return
+	if spawn=="cradle":
+		zone = spawn
+		region = spawn
+		cam_at = Cradle.CRADLE_ORIGIN+Vector3(0.55,2.15,0.68)
+		cam_aim = Cradle.CRADLE_ORIGIN+Vector3(0.,0.92,-1.65)
+		map_at = Cradle.CRADLE_ORIGIN+Vector3(0.,4.8,-1.8)
+		return
+	if spawn=="tilt":
+		zone = spawn
+		region = spawn
+		cam_at = Cradle.TILT_ORIGIN+Vector3(1.15,2.05,-1.75)
+		cam_aim = Cradle.TILT_ORIGIN+Vector3(0.,0.96,-0.56)
+		map_at = Cradle.TILT_ORIGIN+Vector3(0.,2.85,-0.52)
 		return
 	var p: Vector3 = robot.base.position
 	var cell := Vector2i(roundi(p.x/10),roundi(p.z/10))
@@ -217,12 +259,12 @@ func camera(cam: Camera3D,top: bool):
 	cam.cull_mask = 1
 	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 	cam.position = map_at if top else cam_at
-	if zone=="tables":
+	if zone in ["tables","cradle","tilt"]:
 		if top:
-			cam.set_orthogonal(2.3,.03,100.)
+			cam.set_orthogonal(4.6 if zone=="cradle" else 2.3,.03,100.)
 			cam.rotation = Vector3(-PI/2,0,0)
 		else:
-			cam.fov = 42.
+			cam.fov = 48. if zone=="cradle" else 42.
 			cam.look_at(cam_aim)
 	elif region=="promenade":
 		cam.fov = 51. if top else 49.
@@ -255,7 +297,7 @@ func mix_tick():
 	pcm.fill(0)
 	var listener: Vector3 = robot.head.global_position
 	acoustics.mix(pcm,listener)
-	if spawn!="tables":
+	if not is_arena():
 		radio.mix(pcm,listener)
 		campus.mix(pcm,listener)
 		computer.mix(pcm,listener)
@@ -300,11 +342,19 @@ func snapshot() -> Dictionary:
 		state[key+"offset"] = vec(arm.offset)
 	if spawn=="tables":
 		state["tables"] = Tables.geometry(bodies.find(table_ball))
+	elif spawn=="cradle":
+		state["cradle"] = Cradle.cradle_geometry(cradle_bodies, robot.base.position)
+	elif spawn=="tilt":
+		state["tilt"] = Cradle.tilt_geometry(bodies.find(tilt_book), tilt_book)
 	return state
 
 func restore(s: Dictionary) -> bool:
 	if s.get("spawn")=="tables":
 		prepare_tables()
+	elif s.get("spawn")=="cradle":
+		prepare_cradle()
+	elif s.get("spawn")=="tilt":
+		prepare_tilt()
 	if s.get("version")!=1 or s.props.size() not in [bodies.size(),bodies.size()-bench.parts.size()]:
 		return false
 	ticks = int(s.ticks)
@@ -385,7 +435,7 @@ func restore(s: Dictionary) -> bool:
 	campus.tare = int(s.tare)
 	campus.scale_down = s.zero
 	town.open = s.door
-	if spawn!="tables":
+	if not is_arena():
 		town.light_level = -1
 		town.animate(robot.base.position,ticks/60.0,0)
 	update_cameras()
