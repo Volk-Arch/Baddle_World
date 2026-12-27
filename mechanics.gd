@@ -251,7 +251,7 @@ func store_speed():
 	var head: Vector3 = robot.head.rotation
 	if head.y*row[2]<0. and absf(head.y)>=1.4-1.e-6:
 		row[2] = 0.
-	if (head.x>=.65-1.e-6 and row[3]>0.) or (head.x<=robot.MIN_TILT+1.e-6 and row[3]<0.):
+	if (head.x>=robot.MAX_TILT-1.e-6 and row[3]>0.) or (head.x<=robot.MIN_TILT+1.e-6 and row[3]<0.):
 		row[3] = 0.
 
 func receptor(x: float, scale: float):

@@ -14,9 +14,12 @@ var tick_bump := 0.
 var speed := 0.
 var spin := 0.
 # At the lower stop the optical axis grazes the rim of the neck.
+# Natural human-like resting head tilt: slightly downward (-12 deg), upper stop +14 deg (no ceiling staring).
 const MIN_TILT := -atan2(1.36 - 1.20, 0.125)
+const MAX_TILT := 0.25
+const REST_TILT := -0.21
 const RESPONSE_S := .2
-var rates := [0.,0.,1.6/1.4,2.2/(.65-MIN_TILT)]
+var rates := [0.,0.,1.6/1.4,2.2/(MAX_TILT-MIN_TILT)]
 var intent: Array = []
 var motor_speed: Array = []
 var before: Array = []
@@ -62,9 +65,8 @@ func configure(f,count: int):
 		arm.build(f,self,1. if arm==right else -1.,count==2)
 		rates.append_array([Arm.RATE/arm.span.x,Arm.RATE/arm.span.y,Arm.RATE/arm.span.z,6.])
 
-	# Zero strain of the supported head and of the links hanging from
-	# each shoulder, subject to the same end stops as a moving wrist.
-	rest = [0.,0.,0.,pitch_coordinate(0.)]
+	# Zero strain of the supported head (natural slight downward rest) and hanging arms.
+	rest = [0.,0.,0.,pitch_coordinate(REST_TILT)]
 	for arm in arms:
 		var palm := arm.bounded(arm.shoulder + Vector3.DOWN * Arm.LIMIT)
 		rest.append_array(arm.coordinates(palm,0.))
@@ -98,7 +100,7 @@ func impact(amount: float):
 	bump = maxf(bump,amount)
 
 func pitch_coordinate(angle: float) -> float:
-	return 2.*inverse_lerp(MIN_TILT,.65,angle)-1.
+	return 2.*inverse_lerp(MIN_TILT,MAX_TILT,angle)-1.
 
 func equilibrium() -> Array:
 	var q := [0.,0.,-head.rotation.y/1.4,pitch_coordinate(head.rotation.x)]
@@ -134,7 +136,7 @@ func regulate(dt: float, transmission: Array = []) -> Array:
 
 func look(m: Dictionary,dt: float):
 	head.rotation.y = clampf(head.rotation.y - m.pan * dt * 1.6, -1.4, 1.4)
-	head.rotation.x = clampf(head.rotation.x + m.tilt * dt * 1.1, MIN_TILT, 0.65)
+	head.rotation.x = clampf(head.rotation.x + m.tilt * dt * 1.1, MIN_TILT, MAX_TILT)
 
 func palm_contact(steps: Array[Vector3],dt: float) -> float:
 	# Sweep two spheres in their relative frame. Respect a wall stopping
