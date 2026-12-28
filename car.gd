@@ -133,6 +133,9 @@ func latch_closed(robot) -> bool:
 	return closed
 
 func seat(robot,inside: bool):
+	if robot.muscles:
+		# The seat changes constraints and repositions the body in one tick.
+		robot.motor_speed.fill(0.)
 	driving = inside
 	robot.visible = not inside
 	robot.base.collision_layer = int(not inside)
@@ -190,6 +193,7 @@ func step(robot,m: Dictionary,dt: float):
 	if exit_time>=0.6 and can_exit():
 		seat(robot,false)
 		return
+	var previous: Array = robot.equilibrium() if robot.muscles else []
 	robot.look(m,dt)
 	var result := integrate(m.drive,m.turn,dt)
 	distance += absf(speed)*dt
@@ -198,6 +202,8 @@ func step(robot,m: Dictionary,dt: float):
 	if result.y>0.:
 		robot.impact(result.y)
 	attach(robot)
+	if robot.muscles:
+		robot.Mechanics.new().seated(robot,previous,dt)
 
 func integrate(power: float, turn: float, dt: float) -> Vector2:
 	# Both drivers use the same vehicle dynamics. No robot reference here.

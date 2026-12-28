@@ -261,6 +261,9 @@ func start_servo(packet: Dictionary) -> bool:
 	var requested = packet.get("velocity",previous)
 	var old_effort = servo.get("effort",false)
 	var effort = packet.get("effort",old_effort)
+	var active = packet.get("muscles",false)
+	if not active is bool or (active and (not effort or not packet.has("loads"))):
+		return false
 	if not previous is bool or not requested is bool:
 		return false
 	if not old_effort is bool or not effort is bool or (old_effort and previous) or (effort and requested):
@@ -287,6 +290,9 @@ func start_servo(packet: Dictionary) -> bool:
 		record_loads = true
 	robot.velocity_mode = requested
 	robot.effort_mode = effort
+	robot.muscles = Robot.Muscle.new(robot.ports.size()) if active else null
+	if active and servo.has("muscles") and not robot.muscles.restore(servo.muscles):
+		return false
 	robot.intent = initial
 	robot.motor_speed = speed.duplicate()
 	return true
@@ -306,6 +312,8 @@ func begin_interval():
 	accumulated = {"ticks":0,"pull":pull,"spin":0.,"speed":0.}
 	if record_loads:
 		accumulated.loads = 1
+	if robot.muscles:
+		accumulated.muscles = 1
 	audio = PackedByteArray()
 	history = PackedFloat32Array()
 	robot.begin()
@@ -327,7 +335,7 @@ func _physics_process(dt):
 			manual.listen()
 	elif awaiting_frame or continuous:
 		var speed: Array = robot.regulate(dt,transmission) if stroke.is_empty() else stroke[pulse % stroke.size()]
-		# Copy the active current before loading the joint. A falling arm
+		# Copy the excitation before loading the joint. A falling arm
 		# cannot teach MM that the controller ordered a downward movement.
 		var row: Array = robot.intent if robot.effort_mode else speed
 		for i in robot.ports.size():
@@ -345,6 +353,9 @@ func _physics_process(dt):
 						get_tree().quit(2)
 						return
 					history.append_array(PackedFloat32Array(loads))
+				if robot.muscles:
+					history.append_array(PackedFloat32Array(robot.delivered))
+					history.append(robot.muscles.power)
 			accumulated.ticks += 1
 			for i in row.size():
 				accumulated.pull[i] += row[i]
@@ -382,6 +393,8 @@ func capture():
 		state["servo"] = {"velocity":robot.velocity_mode,"effort":robot.effort_mode,
 			"intent":robot.intent.duplicate(),"speed":robot.motor_speed.duplicate(),
 			"stroke":executed.duplicate(),"integral":accumulated}
+		if robot.muscles:
+			state.servo.muscles = robot.muscles.snapshot()
 		if streaming:
 			state.servo.stream = 1
 			state.servo.command_id = command_id

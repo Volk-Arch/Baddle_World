@@ -221,7 +221,15 @@ func integrate(m: Dictionary):
 			robot.arms[i].hand.position = prior[i]
 	for i in 2:
 		var arm = robot.arms[i]
-		arm.finish()
+		var load: float = arm.finish()
+		if robot.muscles and load>0.:
+			# Correct both the predicted free velocity and its stroke.
+			# Otherwise a static load would leave a fictitious reverse speed.
+			var grip := 7+4*i
+			robot.motor_speed[grip] = clampf(robot.motor_speed[grip]-dt/robot.RESPONSE_S*load/Arm.MAX_FORCE,-1.,1.)
+			var start := inverse_lerp(Arm.OPEN,Arm.CLOSED,arm.previous_opening)
+			arm.closure = clampf(start+robot.motor_speed[grip]*3.*dt,0.,1.)
+			arm.update_visual()
 		# Integrate velocities at the actual stops. Never leave a shaft
 		# integrating into the wall while its encoder reports rest.
 		var actual: Vector3 = arm.target-p[i]
@@ -245,6 +253,12 @@ func store_speed():
 		row[j] = clampf(w[i].x/RATE,-1.,1.)
 		row[j+1] = clampf(w[i].y/RATE,-1.,1.)
 		row[j+2] = clampf(-w[i].z/RATE,-1.,1.)
+	apply_stops()
+
+func apply_stops():
+	var row: Array = robot.motor_speed
+	for i in 2:
+		var j := 4+4*i
 		var closure: float = robot.arms[i].closure
 		if (closure==0. and row[j+3]<0.) or (closure==1. and row[j+3]>0.):
 			row[j+3] = 0.
@@ -282,6 +296,9 @@ func sense():
 	# Differences from neutral support. The chassis stays upright.
 	for side in [1.,-1.]:
 		receptor(-.5*(vertical+side*roll/TRACK),.5*MASS*9.81)
+	tension_senses()
+
+func tension_senses():
 	# Series force at the motor output, downstream of the transmission
 	# and rotor acceleration. Isometric tension survives at zero speed.
 	for i in 2:
@@ -290,6 +307,22 @@ func sense():
 			var acceleration: float = (robot.motor_speed[j]-robot.before[j])/dt
 			var tension: float = robot.delivered[j]-ROTOR/LINK*robot.RESPONSE_S*acceleration
 			receptor(tension,1.)
+
+# The wheel prescribes the actual wrist motion. The base ports now move
+# pedal and steering controls, so car speed is not a shaft velocity.
+func seated(body, previous: Array, interval: float):
+	robot = body
+	dt = interval
+	var q: Array = robot.equilibrium()
+	for i in 2:
+		for k in 3:
+			var j := 4+4*i+k
+			robot.motor_speed[j] = clampf((q[j]-previous[j])/(dt*robot.rates[j]),-1.,1.)
+	apply_stops()
+	# No floor or external limb reaction solver in the driver's seat.
+	robot.receptors.resize(22)
+	robot.receptors.fill(0.)
+	tension_senses()
 
 func step(body, command: Dictionary, interval: float):
 	robot = body

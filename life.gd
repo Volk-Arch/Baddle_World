@@ -340,6 +340,8 @@ func snapshot() -> Dictionary:
 		state[key+"target"] = vec(arm.target)
 		state[key+"grip"] = arm.closure
 		state[key+"held"] = bodies.find(arm.grasp)
+		if arm.pressed:
+			state[key+"pad_item"] = bodies.find(arm.pressed)
 		state[key+"offset"] = vec(arm.offset)
 	if spawn=="tables":
 		state["tables"] = Tables.geometry(bodies.find(table_ball))
@@ -421,6 +423,13 @@ func restore(s: Dictionary) -> bool:
 			if index>=indices.size():
 				return false
 			arm.take(bodies[indices[index]],v(s[key+"offset"]))
+		elif index<0 and not moved and not s.in_car:
+			# A single compressed pad can already be exerting a force.
+			var pad := int(s.get(key+"pad_item",-1))
+			if pad>=indices.size():
+				return false
+			if pad>=0:
+				arm.pressed = bodies[indices[pad]]
 		arm.update_visual()
 	campus.drawer_out = s.drawer
 	campus.drawer_target = s.drawer_target

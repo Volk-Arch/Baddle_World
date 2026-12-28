@@ -189,7 +189,7 @@ func pinch() -> float:
 	var previous := pressed
 	pressed = null
 	stops = Vector2.ZERO
-	if not grasp and gap>=previous_opening:
+	if not grasp and not previous and gap>=previous_opening:
 		return 0.
 	var space := hand.get_world_3d().direct_space_state
 	var mid := hand.to_global(Vector3.FORWARD*PINCH)
@@ -216,7 +216,7 @@ func pinch() -> float:
 		return 0.
 	# New contact requires crossing the first surface from outside.
 	# Sliding an already compressed hand onto a body cannot start a pinch.
-	if not grasp and previous!=item and previous_opening<far_edge:
+	if not grasp and previous!=item and (gap>=previous_opening or previous_opening<far_edge):
 		return 0.
 	stops = edges
 	if not touched:
@@ -238,7 +238,7 @@ func pinch() -> float:
 	# Finger travel beyond a stop loads the compliant transmission.
 	return minf(MAX_FORCE,(near_edge-gap)*STIFFNESS)
 
-func finish():
+func finish() -> float:
 	pad_force = Vector3.ZERO
 	target = bounded(base.to_local(hand.position))
 	var force := MAX_FORCE
@@ -256,3 +256,8 @@ func finish():
 			pad_force = -(gap*165.-grasp.linear_velocity*DAMPING).limit_length(force)
 			grasp.apply_central_force(-pad_force)
 	update_visual()
+	# Mean normal load on the two driven pads. A single pad does half
+	# the work at a given closure speed. Tangential payload acts on the wrist.
+	if pressed:
+		return pad_force.length()/2.
+	return force if grasp else 0.

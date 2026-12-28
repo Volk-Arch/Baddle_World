@@ -2,6 +2,7 @@ extends Node3D
 ## Mobile base, tilting binocular head and independently actuated arms.
 const Arm = preload("res://arm.gd")
 const Mechanics = preload("res://mechanics.gd")
+const Muscle = preload("res://muscle.gd")
 const PORTS := ["drive","turn","pan","tilt","slide","lift","reach","grip"]
 const LEFT := ["left_slide","left_lift","left_reach","left_grip"]
 var ports := PORTS.duplicate()
@@ -14,13 +15,13 @@ var tick_bump := 0.
 var speed := 0.
 var spin := 0.
 # At the lower stop the optical axis grazes the rim of the neck.
-# Natural human-like resting head tilt (-15 deg), slow stabilized pitch,
-# and real gravity resistance when lifting the chin up.
+# The supported head rests at about -15 degrees.
 const MIN_TILT := -atan2(1.36 - 1.20, 0.125)
 const MAX_TILT := 0.25
 const REST_TILT := -0.26
+const TILT_RATE := 1.1
 const RESPONSE_S := .2
-var rates := [0.,0.,1.6/1.4,0.75/(MAX_TILT-MIN_TILT)]
+var rates := [0.,0.,1.6/1.4,2.*TILT_RATE/(MAX_TILT-MIN_TILT)]
 var intent: Array = []
 var motor_speed: Array = []
 var before: Array = []
@@ -28,6 +29,7 @@ var delivered: Array = []
 var receptors: Array = []
 var velocity_mode := false
 var effort_mode := false
+var muscles: Muscle
 var rest: Array = []
 
 func build(f,count := 2):
@@ -115,20 +117,23 @@ func regulate(dt: float, transmission: Array = []) -> Array:
 	var q := [] if velocity_mode else equilibrium()
 	var omega := 1. / RESPONSE_S
 	before = motor_speed.duplicate()
-	delivered = intent.duplicate()
+	delivered = muscles.step(intent, before, transmission, dt) if muscles else intent.duplicate()
 	for i in ports.size():
 		var rate: float = rates[i]
+		if not muscles and i==3:
+			rate = .75/(MAX_TILT-MIN_TILT)  # Legacy damping and position servo.
 		var v: float = motor_speed[i]
-		var u: float = intent[i]
-		if effort_mode and not transmission.is_empty():
+		var u: float = delivered[i]
+		if effort_mode and not muscles and not transmission.is_empty():
 			u *= transmission[i]
-		delivered[i] = u
+			delivered[i] = u
 		var acceleration := omega * (u-v)
 		if rate > 0. and effort_mode:
 			# q' = rate*v. Full excitation balances the spring at the
 			# furthest stop. Critical damping in physical seconds.
-			# Lifting the head upward (port 3, u > 0) works against gravity.
-			var eff_u := u * 0.35 if i == 3 and u > 0. else u
+			# Legacy direct servos used a separate upward tilt gain.
+			# Active drives use the same torque law and the loaded rest pose.
+			var eff_u := u * 0.35 if not muscles and i == 3 and u > 0. else u
 			var travel := 1. + absf(rest[i])
 			var frequency := sqrt(omega * rate / travel)
 			acceleration = omega * (eff_u-(q[i]-rest[i])/travel) - 2.*frequency*v
@@ -139,7 +144,7 @@ func regulate(dt: float, transmission: Array = []) -> Array:
 
 func look(m: Dictionary,dt: float):
 	head.rotation.y = clampf(head.rotation.y - m.pan * dt * 1.6, -1.4, 1.4)
-	head.rotation.x = clampf(head.rotation.x + m.tilt * dt * 1.1, MIN_TILT, MAX_TILT)
+	head.rotation.x = clampf(head.rotation.x + m.tilt * dt * TILT_RATE, MIN_TILT, MAX_TILT)
 
 func palm_contact(steps: Array[Vector3],dt: float) -> float:
 	# Sweep two spheres in their relative frame. Respect a wall stopping
