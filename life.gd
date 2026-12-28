@@ -350,22 +350,37 @@ func snapshot() -> Dictionary:
 	return state
 
 func restore(s: Dictionary) -> bool:
+	if s.get("version")!=1 or not s.get("props") is Array:
+		return false
 	if s.get("spawn")=="tables":
 		prepare_tables()
-	var pav_n := 6 if not pavilion.is_empty() and spawn != "tables" else 0
-	if s.get("version")!=1 or s.props.size() not in [bodies.size(), bodies.size()-bench.parts.size(), bodies.size()-pav_n, bodies.size()-bench.parts.size()-pav_n]:
+	var bench_n := 0 if table_ball else bench.parts.size()
+	var pav_n: int = 0 if table_ball or pavilion.is_empty() else pavilion.panels.size()+2 # panels, ball, book
+	var missing: int = bodies.size()-s.props.size()
+	if missing not in [0,bench_n,pav_n,bench_n+pav_n]:
 		return false
+	var pre_bench := bench_n>0 and missing in [bench_n,bench_n+pav_n]
+	var indices := range(s.props.size())
+	acoustics.restore(s.get("impact_sound",{}),s.get("contact",false))
+	# Pavilion bodies joined the furniture array before the four removable
+	# parts. Older saves still refer to these parts by their previous indices.
+	if pav_n>0 and missing==pav_n:
+		for i in range(indices.size()-bench_n,indices.size()):
+			indices[i] += pav_n
+			if acoustics.tracks.has(str(i)):
+				acoustics.tracks[str(indices[i])] = acoustics.tracks[str(i)]
+				acoustics.tracks.erase(str(i))
 	ticks = int(s.ticks)
 	spawn = s.spawn
 	route = s.route
 	impacts = int(s.hits)
 	for i in s.props.size():
-		var o := bodies[i]
+		var o := bodies[indices[i]]
 		var row: Array = s.props[i]
 		o.position = v(row[0])
 		# Pre-service-table worlds can have loose tools occupying a new solid.
-		var displaced: bool = s.props.size()<bodies.size() and absf(o.position.x-2)<1.03 and absf(o.position.z-bench.Z)<0.55 and o.position.y>1.09
-		if displaced and i!=int(s.held):
+		var displaced: bool = pre_bench and absf(o.position.x-2)<1.03 and absf(o.position.z-bench.Z)<0.55 and o.position.y>1.09
+		if displaced and i!=int(s.held) and i!=int(s.get("left_held",-1)):
 			o.position.y = 1.93
 		o.rotation = v(row[1])
 		o.linear_velocity = v(row[2])
@@ -383,7 +398,6 @@ func restore(s: Dictionary) -> bool:
 	car.speed = s.speed
 	car.engine_phase = s.phase
 	was_hit = s.was_hit
-	acoustics.restore(s.get("impact_sound",{}),s.get("contact",false))
 	mentor.restore(s.get("mentor",{}))
 	lesson.restore(s.get("lesson",{}),spawn=="reading",is_outing())
 	car.wheel_angle = s.steer
@@ -404,9 +418,9 @@ func restore(s: Dictionary) -> bool:
 		arm.closure = s[key+"grip"]
 		var index := int(s[key+"held"])
 		if index>=0 and not moved and not s.in_car:
-			if index>=bodies.size():
+			if index>=indices.size():
 				return false
-			arm.take(bodies[index],v(s[key+"offset"]))
+			arm.take(bodies[indices[index]],v(s[key+"offset"]))
 		arm.update_visual()
 	campus.drawer_out = s.drawer
 	campus.drawer_target = s.drawer_target
