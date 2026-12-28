@@ -22,6 +22,10 @@ var capturing := false
 var motors := {}
 var stroke: Array = []
 var continuous := false
+# Stream commands are acknowledged by the first exposure that includes
+# their ticks. These counters belong to this connection, never to a resume.
+var streaming := false
+var command_id := -1
 var awaiting_frame := false
 var pulse := 0
 var executed: Array = []
@@ -124,7 +128,7 @@ func _process(_dt):
 		if manual:
 			manual.update(main_cam)
 		return
-	if capturing and awaiting_frame:
+	if capturing and (streaming or awaiting_frame):
 		# Capture at the render boundary, after the final physics step.
 		# Pausing inside that step would cancel its rigid-body integration.
 		awaiting_frame = false
@@ -134,19 +138,22 @@ func _process(_dt):
 	poll_controller()
 	if continuous:
 		# Limit catch-up to the remaining ticks when an exposure is due.
-		Engine.max_physics_steps_per_frame = STEPS - pulse if awaiting_frame else 8
+		Engine.max_physics_steps_per_frame = STEPS - pulse if (streaming or awaiting_frame) else 8
 
 func poll_controller():
 	peer.poll()
 	if peer.get_status() == StreamPeerTCP.STATUS_CONNECTING:
 		return
-	if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED or Time.get_ticks_msec()-last_command > 90000:
+	# A stream can be read indefinitely while the last intention is held.
+	if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED or (not streaming and Time.get_ticks_msec()-last_command > 90000):
 		get_tree().quit()
 		return
 	if not connected:
 		peer.set_no_delay(true)
 		peer.put_data((ticket + "\n").to_utf8_buffer())
 		connected = true
+	# At most one command boundary per exposure. In stream mode this
+	# guard gates commands only; exposures also happen without them.
 	if awaiting_frame or capturing:
 		return
 	var n := peer.get_available_bytes()
@@ -163,6 +170,19 @@ func poll_controller():
 	if not packet is Dictionary:
 		get_tree().quit(2)
 		return
+	if packet.has("stream"):
+		if (sequence != 0 or typeof(packet.stream) not in [TYPE_INT,TYPE_FLOAT] or packet.stream != 1
+				or not packet.get("continuous") is bool or not packet.continuous
+				or not packet.get("history") is bool or not packet.history):
+			get_tree().quit(2)
+			return
+		streaming = true
+	if streaming:
+		var next_id = packet.get("command_id")
+		if (not packet.has("intent") or typeof(next_id) not in [TYPE_INT,TYPE_FLOAT]
+				or next_id != command_id + 1):
+			get_tree().quit(2)
+			return
 	if sequence == 0:
 		var count = packet.get("arms",1)
 		if (count!=1 and count!=2) or count < packet.get("resume",{}).get("arms",1):
@@ -202,9 +222,11 @@ func poll_controller():
 			if not valid_row(goal):
 				get_tree().quit(2)
 				return
-			if record_history:
-				accumulated.previous_ticks = accumulated.ticks
 			robot.intent = goal
+		if streaming:
+			command_id = int(packet.command_id)
+		if record_history and (streaming or goal != null):
+			accumulated.previous_ticks = accumulated.ticks
 		# Optional test rig downstream of the motor copy. No rig state in observations.
 		if record_history and packet.has("transmission"):
 			var gain = packet.transmission
@@ -331,7 +353,7 @@ func _physics_process(dt):
 		pulse = (pulse+1) % STEPS
 		if pulse == 0:
 			audio.append_array(life.sound())
-			if awaiting_frame:
+			if streaming or awaiting_frame:
 				capturing = true
 			else:
 				executed.clear()
@@ -360,6 +382,9 @@ func capture():
 		state["servo"] = {"velocity":robot.velocity_mode,"effort":robot.effort_mode,
 			"intent":robot.intent.duplicate(),"speed":robot.motor_speed.duplicate(),
 			"stroke":executed.duplicate(),"integral":accumulated}
+		if streaming:
+			state.servo.stream = 1
+			state.servo.command_id = command_id
 	executed.clear()
 	begin_interval()
 	await RenderingServer.frame_post_draw
