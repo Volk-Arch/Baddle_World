@@ -20,6 +20,7 @@ var lesson := preload("res://lesson.gd").new()
 var bodies: Array[RigidBody3D] = []
 var ticks := 0
 var audio_block := PackedByteArray()
+var air
 var region := ""
 var cam_at := Vector3.ZERO
 var cam_aim := Vector3.ZERO
@@ -293,6 +294,18 @@ func mix_tick():
 		audio_block = PackedByteArray()
 	var width := float(BLOCK_SAMPLES) / BLOCK_TICKS
 	var count := ceili((step+1)*width) - ceili(step*width)
+	if air:
+		air.begin(robot.head.global_transform, count)
+		acoustics.mix_air(air)
+		if spawn!="tables":
+			air.play(radio,radio.button.position,"radio")
+			air.play(campus,campus.DESK,"desk")
+			air.play(computer,computer.DISPLAY,"display")
+			air.play(car,car.global_position+Vector3.UP*.5,"motor")
+			if mentor.head:
+				air.play(lesson,mentor.head.global_position,"voice")
+		audio_block.append_array(air.finish())
+		return
 	var pcm := PackedByteArray()
 	pcm.resize(count*2)
 	pcm.fill(0)
@@ -334,6 +347,9 @@ func snapshot() -> Dictionary:
 		"pressed":[radio.pressed,campus.pressed,campus.latched,campus.last_key[0],computer.last_key[0],campus.last_key[1],computer.last_key[1]],
 		"replay_down":radio.replay_down}
 
+	if air:
+		state.audio_channels = 2
+		state.air = air.snapshot()
 	for arm in robot.arms:
 		var key: String = arm.prefix
 		state[key+"hand"] = vec(arm.hand.position)
@@ -353,6 +369,8 @@ func snapshot() -> Dictionary:
 
 func restore(s: Dictionary) -> bool:
 	if s.get("version")!=1 or not s.get("props") is Array:
+		return false
+	if air and not air.restore(s.get("air",{})):
 		return false
 	if s.get("spawn")=="tables":
 		prepare_tables()

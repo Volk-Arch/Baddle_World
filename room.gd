@@ -140,6 +140,13 @@ func _process(_dt):
 		# Limit catch-up to the remaining ticks when an exposure is due.
 		Engine.max_physics_steps_per_frame = STEPS - pulse if (streaming or awaiting_frame) else 8
 
+static func audio_channels(packet: Dictionary) -> int:
+	# JSON numbers are floats. Array.has() would reject 2.0 against an int.
+	var channels = packet.get("audio_channels", 1)
+	if typeof(channels) not in [TYPE_FLOAT, TYPE_INT] or (channels != 1 and channels != 2):
+		return 0
+	return int(channels)
+
 func poll_controller():
 	peer.poll()
 	if peer.get_status() == StreamPeerTCP.STATUS_CONNECTING:
@@ -184,6 +191,12 @@ func poll_controller():
 			get_tree().quit(2)
 			return
 	if sequence == 0:
+		var channels := audio_channels(packet)
+		if not channels:
+			get_tree().quit(2)
+			return
+		if channels == 2:
+			life.air = preload("res://air.gd").new()
 		var count = packet.get("arms",1)
 		if (count!=1 and count!=2) or count < packet.get("resume",{}).get("arms",1):
 			get_tree().quit(2)

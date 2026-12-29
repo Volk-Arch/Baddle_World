@@ -5,6 +5,7 @@ const Mechanics = preload("res://mechanics.gd")
 const Muscle = preload("res://muscle.gd")
 const PORTS := ["drive","turn","pan","tilt","slide","lift","reach","grip"]
 const LEFT := ["left_slide","left_lift","left_reach","left_grip"]
+const EAR_X := 0.214 # centres of the two side discs, in head coordinates
 var ports := PORTS.duplicate()
 var base := CharacterBody3D.new()
 var head := Node3D.new()
@@ -55,7 +56,7 @@ func build(f,count := 2):
 	f.box(head, Vector3(0,0,-0.158),Vector3(0.339,0.18,0.035),"192f42")
 	for side in [-1,1]:
 		f.orb(head,Vector3(side*0.034,0,-0.181),0.022,"5aeee0")
-		f.tube(head,Vector3(side*0.214,0,0),0.088,0.04,"f3a92b").rotation.z = PI/2
+		f.tube(head,Vector3(side*EAR_X,0,0),0.088,0.04,"f3a92b").rotation.z = PI/2
 	if count>0:
 		configure(f,count)
 

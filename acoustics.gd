@@ -1,5 +1,5 @@
 extends RefCounted
-## Passive mono acoustics. Read Jolt contacts after each physics step, never alter
+## Passive acoustics. Read Jolt contacts after each physics step, never alter
 ## impulses or send contact names to the controller. Only the next PCM tick hears them.
 const RATE := 22050.
 const TAP_SAMPLES := 900
@@ -166,29 +166,40 @@ func advance(robot, car, dt: float):
 		else:
 			tracks.erase(id)
 
-func amplitude(source: Dictionary, listener: Vector3) -> float:
-	var p := Vector3(source.at[0], source.at[1], source.at[2])
-	return source.gain / sqrt(1. + p.distance_squared_to(listener))
-
 func mix(pcm: PackedByteArray, listener: Vector3):
 	if pulses.is_empty() and tracks.is_empty():
 		return
+	var mixdown := render(pcm.size() >> 1, listener)
+	for i in mixdown.size():
+		var sample := pcm.decode_s16(i*2) + roundi(mixdown[i])
+		pcm.encode_s16(i*2, clampi(sample, -32768, 32767))
+
+func mix_air(air):
+	if not pulses.is_empty() or not tracks.is_empty():
+		render(air.count, Vector3.ZERO, air)
+
+func render(frames: int, listener: Vector3, air = null) -> PackedFloat32Array:
 	var mixdown := PackedFloat32Array()
-	mixdown.resize(pcm.size() >> 1)
+	mixdown.resize(frames)
 	for j in range(pulses.size()-1,-1,-1):
 		var pulse: Dictionary = pulses[j]
 		var clip: PackedFloat32Array = responses[pulse.material]
-		var gain := amplitude(pulse, listener)
+		var p := Vector3(pulse.at[0], pulse.at[1], pulse.at[2])
+		var gain: float = pulse.gain if air else pulse.gain / sqrt(1.+p.distance_squared_to(listener))
 		var age := int(pulse.age)
-		var count := mini(mixdown.size(), clip.size()-age)
+		var count := mini(frames, clip.size()-age)
 		for i in count:
 			mixdown[i] += clip[age+i] * gain
+		if air:
+			air.emit(mixdown, p, str(p))
+			mixdown.fill(0.)
 		pulse.age = age + count
 		if pulse.age >= clip.size():
 			pulses.remove_at(j)
 	for id in tracks:
 		var track: Dictionary = tracks[id]
-		var gain := amplitude(track, listener)
+		var p := Vector3(track.at[0], track.at[1], track.at[2])
+		var gain: float = track.gain if air else track.gain / sqrt(1.+p.distance_squared_to(listener))
 		var head: float = track.head
 		var rate: float = track.rate
 		for i in mixdown.size():
@@ -198,9 +209,10 @@ func mix(pcm: PackedByteArray, listener: Vector3):
 			if head >= TEXTURE_SIZE:
 				head -= TEXTURE_SIZE
 		track.head = head
-	for i in mixdown.size():
-		var sample := pcm.decode_s16(i*2) + roundi(mixdown[i])
-		pcm.encode_s16(i*2, clampi(sample, -32768, 32767))
+		if air:
+			air.emit(mixdown, p, id)
+			mixdown.fill(0.)
+	return mixdown
 
 func snapshot() -> Dictionary:
 	return {"touch":touch[0],"left_touch":touch[1], "bump":bump, "pulses":pulses.duplicate(true),
