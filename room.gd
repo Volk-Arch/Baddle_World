@@ -201,6 +201,13 @@ func poll_controller():
 		if (count!=1 and count!=2) or count < packet.get("resume",{}).get("arms",1):
 			get_tree().quit(2)
 			return
+		# Both retinas have the same calibrated horizontal field. Legacy clients use 90 degrees.
+		var field = packet.get("fov_deg", packet.get("resume", {}).get("fov_deg", 90.0))
+		if typeof(field) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(field) or field < 1 or field > 179:
+			get_tree().quit(2)
+			return
+		for i in 2:
+			cameras[i].get_camera_3d().fov = field
 		configure(int(count))
 		life.campus.network = packet.get("network",false)
 		continuous = packet.get("continuous",false)
@@ -398,6 +405,7 @@ func capture():
 	var pcm := audio
 	var trace := history
 	var state: Dictionary = life.snapshot()
+	state["fov_deg"] = cameras[0].get_camera_3d().fov
 	if continuous:
 		state["wall_hz"] = Engine.physics_ticks_per_second
 	if stroke.is_empty():
